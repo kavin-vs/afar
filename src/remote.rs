@@ -78,14 +78,39 @@ pub fn ssh(host: &str, opts: &[&str]) -> Command {
     c.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]);
     // Share one authenticated connection between the launch, the upload and (later) port forwards.
     #[cfg(unix)]
-    if let Some(dir) = std::env::home_dir().map(|h| h.join(".afar/cm"))
-        && std::fs::create_dir_all(&dir).is_ok()
-    {
+    if let Some(dir) = control_dir() {
         c.args(["-o", "ControlMaster=auto", "-o", "ControlPersist=60", "-o"]);
         c.arg(format!("ControlPath={}/%C", dir.display()));
     }
     c.args(opts).arg("--").arg(host);
     c
+}
+
+/// Folder for ssh control sockets. A unix socket path must fit in ~104 bytes (macOS), and ssh appends
+/// `/<40-hex %C>` plus a 17-byte temp suffix while creating it, so a long home folder makes ssh fail with
+/// "ControlPath too long". Then use a short private folder in /tmp instead; `None` = no connection sharing.
+#[cfg(unix)]
+fn control_dir() -> Option<PathBuf> {
+    use std::hash::Hash;
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let home = std::env::home_dir()?;
+    let dir = home.join(".afar/cm");
+    if fits_socket(&dir) {
+        return std::fs::create_dir_all(&dir).is_ok().then_some(dir);
+    }
+    let mut h = DefaultHasher::new();
+    home.hash(&mut h);
+    let dir = PathBuf::from(format!("/tmp/afar-{:08x}", h.finish() as u32));
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
+    // /tmp is shared: only use a real directory that we own and nobody else can read.
+    let uid = std::fs::metadata(&home).ok()?.uid();
+    let meta = std::fs::symlink_metadata(&dir).ok()?;
+    (meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0).then_some(dir)
+}
+
+#[cfg(unix)]
+fn fits_socket(dir: &Path) -> bool {
+    dir.as_os_str().len() + "/".len() + 40 + 17 <= 100
 }
 
 /// Wraps a POSIX sh script so it runs the same whatever the remote login shell is (bash, zsh, fish, csh).
@@ -426,5 +451,14 @@ mod tests {
         let url = release_url("afar-linux-x86_64");
         assert!(url.starts_with("https://github.com/"), "{url}");
         assert!(url.ends_with(&format!("/releases/download/v{}/afar-linux-x86_64", env!("CARGO_PKG_VERSION"))));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn control_socket_path_fits() {
+        assert!(fits_socket(Path::new("/Users/someone/.afar/cm")));
+        assert!(fits_socket(Path::new("/tmp/afar-0123abcd")));
+        let long = format!("/Users/{}/.afar/cm", "x".repeat(40));
+        assert!(!fits_socket(Path::new(&long)), "long home folders must not be used for the socket");
     }
 }

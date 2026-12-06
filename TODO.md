@@ -16,8 +16,9 @@ Legend: `[ ]` open · `[x]` done.
 ## Next: first release (v0.1.0)
 - [x] Download agents for other platforms from this version's GitHub release, verify against `SHA256SUMS`, cache in `~/.afar/cache/v<version>/` (test: `remote::tests::verify_checks_the_named_line`)
 - [x] Merge Dependabot PR #1 (`actions/upload-artifact` 4 → 7) so the release workflow runs on current actions
-- [ ] Tag `v0.1.0`; check the release has all 5 binaries + `SHA256SUMS`, then connect a Mac to a Linux server with an empty `~/.afar` and confirm the download path works end to end
-- [ ] Publish 0.1.0 to crates.io (claims the `afar` name; enables `cargo install afar`)
+- [x] Tag `v0.1.0`: release has all 5 binaries + `SHA256SUMS`. Verified end to end from a Mac against a Docker Linux sshd with an empty `~/.afar`: agent downloaded, checksum matched, uploaded, started; file tree and ports work. This found "ControlPath too long" with long home folders (fixed in 0.1.1)
+- [ ] Tag `v0.1.1` (ControlPath fix) and check its release the same way
+- [ ] Publish to crates.io (claims the `afar` name; enables `cargo install afar`). `cargo publish --dry-run` passes; needs `cargo login` by the owner
 - [x] CLI flags: `afar --version`/`-V`, `afar --help`/`-h`, `afar <host>`; unknown `-x` exits 2 and is never passed to ssh (tests: `tests::cli`, `app::tests::open_host_from_cli`)
 - [ ] Screenshot / GIF in README
 
@@ -48,7 +49,8 @@ Legend: `[ ]` open · `[x]` done.
 - [x] Sidebar "PORTS" section; click twice / `ctrl+b P` + enter to forward with `ssh -O forward -L` over the ControlMaster (unix); `-O cancel` to stop; `-O exit` when the connection closes
 - [x] Windows local: separate `ssh -N -L` process per forward (compiled in CI, not yet run by hand)
 - [x] Auto-forward ports that start listening after connect (VS Code behavior); ports already listening are only listed
-- [ ] Try `-O forward` against a real host (only the fake-ssh e2e has run so far)
+- [x] `-O forward` against a real sshd (Docker): a server started after connect is auto-forwarded and reachable on localhost; quitting closes the tunnel, the ssh master and the remote agent
+- [ ] Script the Docker end-to-end check (`just e2e`) so every release gets it
 - [ ] Show the owning process next to each port (`/proc/<pid>/fd` inode match; needs care with other users' processes)
 - [ ] "Open in browser" for a forwarded port (`open` / `xdg-open` / `start`)
 - [ ] Forward to the address the port listens on, not always `localhost` (ports bound only to a LAN IP)
@@ -62,5 +64,5 @@ Legend: `[ ]` open · `[x]` done.
 
 ## Repo / community
 - [ ] Turn on branch protection for `main`: require the CI `check` jobs and the `pr-title` job
-- [ ] `CHANGELOG.md` once the first release is tagged
+- [x] `CHANGELOG.md`
 - [ ] `SECURITY.md` + enable GitHub private vulnerability reporting (afar uploads and runs binaries on servers)

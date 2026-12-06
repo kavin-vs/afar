@@ -1,6 +1,6 @@
 [package]
 name = "afar"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.88"
 description = "Your remote machines, one terminal window: SSH hosts, panes and files in a single TUI"
@@ -9,6 +9,8 @@ repository = "https://github.com/kavin-vs/afar"
 readme = "README.md"
 keywords = ["ssh", "tui", "terminal", "remote"]
 categories = ["command-line-utilities"]
+# crates.io package: the program only (repo tooling, CI and planning docs stay on GitHub)
+include = ["src/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE"]
 
 [profile.release]
 lto = true
