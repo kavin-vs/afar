@@ -30,6 +30,8 @@ pub enum ToAgent {
         req: usize,
         path: String,
     },
+    /// Start reporting listening TCP ports (`Ports`, sent on every change).
+    WatchPorts,
     /// Like `Open`, but runs `$VISUAL`/`$EDITOR` (default `vi`) on `path` instead of a shell.
     Edit {
         id: usize,
@@ -65,6 +67,10 @@ pub enum FromAgent {
     Error {
         req: usize,
         msg: String,
+    },
+    /// Listening TCP ports on the remote, sorted. Sent after `WatchPorts` and whenever the set changes.
+    Ports {
+        ports: Vec<u16>,
     },
 }
 
@@ -118,6 +124,13 @@ mod tests {
         assert_eq!(open, ToAgent::Open { id: 3, rows: 24, cols: 80 });
         assert!(serde_json::from_str::<ToAgent>(r#"{"t":"input","id":1,"data":"!!"}"#).is_err(), "bad base64");
         assert!(serde_json::from_str::<ToAgent>(r#"{"t":"nope"}"#).is_err(), "unknown tag");
+    }
+
+    #[test]
+    fn ports_wire_format() {
+        assert_eq!(serde_json::to_string(&ToAgent::WatchPorts).unwrap(), r#"{"t":"watch_ports"}"#);
+        let p: FromAgent = serde_json::from_str(r#"{"t":"ports","ports":[22,3000]}"#).unwrap();
+        assert_eq!(p, FromAgent::Ports { ports: vec![22, 3000] });
     }
 
     #[test]

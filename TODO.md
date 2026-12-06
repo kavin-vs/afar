@@ -15,10 +15,10 @@ Legend: `[ ]` open · `[x]` done.
 
 ## Next: first release (v0.1.0)
 - [x] Download agents for other platforms from this version's GitHub release, verify against `SHA256SUMS`, cache in `~/.afar/cache/v<version>/` (test: `remote::tests::verify_checks_the_named_line`)
-- [ ] Merge Dependabot PR #1 (`actions/upload-artifact` 4 → 7) so the release workflow runs on current actions
+- [x] Merge Dependabot PR #1 (`actions/upload-artifact` 4 → 7) so the release workflow runs on current actions
 - [ ] Tag `v0.1.0`; check the release has all 5 binaries + `SHA256SUMS`, then connect a Mac to a Linux server with an empty `~/.afar` and confirm the download path works end to end
 - [ ] Publish 0.1.0 to crates.io (claims the `afar` name; enables `cargo install afar`)
-- [ ] CLI flags: `afar --version`, `afar --help`, `afar <host>` (today any unknown arg just opens the TUI)
+- [x] CLI flags: `afar --version`/`-V`, `afar --help`/`-h`, `afar <host>`; unknown `-x` exits 2 and is never passed to ssh (tests: `tests::cli`, `app::tests::open_host_from_cli`)
 - [ ] Screenshot / GIF in README
 
 ## Phase 2.5: hardening what exists
@@ -30,7 +30,7 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Mouse text selection + copy to clipboard via OSC 52
 - [ ] Sidebar click on "local" / a host while a tab for it exists: focus that tab instead of opening a new one?
 - [ ] Error hints in the status bar (`Permission denied` → `ssh-add`, `Host key verification failed` → run `ssh host` once) (test: stderr line → hint mapping)
-- [ ] Split `app.rs` (732 lines, over the 500-line rule in AGENTS.md): move input handling out
+- [ ] Split `app.rs` (932 lines incl. tests, over the 500-line rule in AGENTS.md): move input handling out
 - [ ] Integration test: spawn `afar agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
 
 ## Phase 3: remote files
@@ -44,10 +44,14 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Hidden-files toggle (`.` in the file tree), like VS Code's `files.exclude`
 
 ## Phase 4: ports
-- [ ] Agent reports listening TCP ports (`/proc/net/tcp{,6}` on Linux, `lsof` fallback on macOS) (test: parse fixture of `/proc/net/tcp`)
-- [ ] Sidebar "PORTS" section; click to forward with `ssh -O forward -L` over the ControlMaster (unix)
-- [ ] Windows local: separate `ssh -N -L` process per forward
-- [ ] Auto-detect new ports and offer to forward (VS Code behavior)
+- [x] Agent reports listening TCP ports (`/proc/net/tcp{,6}` on Linux, `lsof` on macOS), pushed on change every 2s (tests: `ports::tests`)
+- [x] Sidebar "PORTS" section; click twice / `ctrl+b P` + enter to forward with `ssh -O forward -L` over the ControlMaster (unix); `-O cancel` to stop; `-O exit` when the connection closes
+- [x] Windows local: separate `ssh -N -L` process per forward (compiled in CI, not yet run by hand)
+- [x] Auto-forward ports that start listening after connect (VS Code behavior); ports already listening are only listed
+- [ ] Try `-O forward` against a real host (only the fake-ssh e2e has run so far)
+- [ ] Show the owning process next to each port (`/proc/<pid>/fd` inode match; needs care with other users' processes)
+- [ ] "Open in browser" for a forwarded port (`open` / `xdg-open` / `start`)
+- [ ] Forward to the address the port listens on, not always `localhost` (ports bound only to a LAN IP)
 
 ## Phase 5: polish and distribution
 - [ ] Config file `~/.config/afar/config.toml`: keybindings, prefix key, sidebar width, theme

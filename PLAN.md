@@ -197,8 +197,8 @@ flowchart LR
 | **0. Skeleton** ✅ | `cargo new`, TUI with sidebar + one local shell pane (portable-pty + vt100), `ctrl+b q` quit | no |
 | **1. SSH terminals** ✅ | parse `~/.ssh/config` hosts into the sidebar; connect = run `ssh -t host` **inside a local PTY**; tabs and splits; connection status from the process's exit | **no** (this already gives 80% of the value) |
 | **2. Agent** ✅ | `afar agent` subcommand, detect + upload + version check, JSON protocol, PTYs run on the agent over one ssh connection, reconnect | yes |
-| **3. Remote files** | sidebar file tree (`ListDir`); `Enter` opens the file in `$EDITOR` **in a remote pane** (no editor of our own) | yes |
-| **4. Ports** | agent reports listening ports; one-click forward with `ssh -O forward -L` over a ControlMaster connection (unix) or a separate `ssh -N -L` (Windows) | yes |
+| **3. Remote files** ✅ | sidebar file tree (`ListDir`); `Enter` opens the file in `$EDITOR` **in a remote pane** (no editor of our own) | yes |
+| **4. Ports** ✅ | agent reports listening ports; one-click forward with `ssh -O forward -L` over a ControlMaster connection (unix) or a separate `ssh -N -L` (Windows) | yes |
 | **5. Polish** | config file (`~/.config/afar/config.toml`), themes, release builds for every OS, install script | — |
 
 Phase 1 is a deliberate shortcut. It needs no agent, no protocol and no install step, and the user still
@@ -263,4 +263,4 @@ Split a file only when it grows past about 500 lines.
 ## 10. Decisions to confirm
 1. ~~Terminal emulator~~ **decided: `vt100`**.
 2. ~~Phase 1 with no agent~~ **done**: plain `ssh <host>` panes.
-3. **Editing remote files:** we open `$EDITOR` in a remote pane and don't build an editor of our own. Is that OK?
+3. ~~Editing remote files~~ **done**: `$VISUAL`/`$EDITOR` runs in a remote tab; no editor of our own.

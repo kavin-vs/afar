@@ -20,6 +20,8 @@ pub type Shared = Arc<Mutex<Box<dyn Write + Send>>>;
 
 pub struct Conn {
     pub stdin: Shared,
+    #[cfg_attr(not(unix), allow(dead_code))] // only the unix ControlMaster cleanup in `drop` reads it
+    host: String,
     child: Option<Child>,
 }
 
@@ -28,6 +30,9 @@ impl Drop for Conn {
         if let Some(c) = &mut self.child {
             let _ = c.kill();
             let _ = c.wait();
+            // Close the ControlMaster too. That drops its port forwards now, not ControlPersist (60s) later.
+            #[cfg(unix)]
+            let _ = ssh(&self.host, &["-O", "exit"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         }
     }
 }
@@ -48,7 +53,7 @@ impl Conn {
             }
         }
         let buf = Buf(Arc::default());
-        (Self { stdin: Arc::new(Mutex::new(Box::new(buf.clone()))), child: None }, buf.0)
+        (Self { stdin: Arc::new(Mutex::new(Box::new(buf.clone()))), host: String::new(), child: None }, buf.0)
     }
 }
 
@@ -67,7 +72,8 @@ pub fn connect(host: String, tx: Sender<Event>) {
 
 /// Base ssh command. BatchMode: never prompt, because a prompt would draw over the TUI.
 /// Hosts that need a password fail here and fall back to a plain ssh pane, where the user can type it.
-fn ssh(host: &str) -> Command {
+/// `opts` go before the host (e.g. `-O forward -L …`).
+pub fn ssh(host: &str, opts: &[&str]) -> Command {
     let mut c = Command::new("ssh");
     c.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]);
     // Share one authenticated connection between the launch, the upload and (later) port forwards.
@@ -78,7 +84,7 @@ fn ssh(host: &str) -> Command {
         c.args(["-o", "ControlMaster=auto", "-o", "ControlPersist=60", "-o"]);
         c.arg(format!("ControlPath={}/%C", dir.display()));
     }
-    c.arg("--").arg(host);
+    c.args(opts).arg("--").arg(host);
     c
 }
 
@@ -237,14 +243,19 @@ fn stderr_of(child: &mut Child) -> mpsc::Receiver<String> {
 }
 
 fn last_line(rx: mpsc::Receiver<String>) -> String {
-    let s = rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    last_line_of(rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default().as_bytes())
+}
+
+/// The last non-empty line of ssh's stderr: that is where ssh puts the actual error.
+pub fn last_line_of(stderr: &[u8]) -> String {
+    let s = String::from_utf8_lossy(stderr);
     s.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("connection failed").trim().to_string()
 }
 
 fn try_connect(host: &str, tx: &Sender<Event>) -> Result<Conn, String> {
     let mut bins = agent_bins();
     for attempt in 0..2 {
-        let mut child = ssh(host)
+        let mut child = ssh(host, &[])
             .arg(sh(&launch_script(&bins)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -259,7 +270,7 @@ fn try_connect(host: &str, tx: &Sender<Event>) -> Result<Conn, String> {
         if let Ok(FromAgent::Hello { .. }) = serde_json::from_str(&line) {
             pump(host.to_string(), out, tx.clone());
             let stdin: Shared = Arc::new(Mutex::new(Box::new(child.stdin.take().unwrap())));
-            return Ok(Conn { stdin, child: Some(child) });
+            return Ok(Conn { stdin, host: host.to_string(), child: Some(child) });
         }
         let _ = child.kill();
         let _ = child.wait();
@@ -290,7 +301,7 @@ fn upload(host: &str, bin: &AgentBin) -> Result<(), String> {
     let script = format!(
         "mkdir -p \"{d}\" && cat > \"{d}/afar.tmp\" && chmod +x \"{d}/afar.tmp\" && mv \"{d}/afar.tmp\" \"{d}/afar\""
     );
-    let mut child = ssh(host)
+    let mut child = ssh(host, &[])
         .arg(sh(&script))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -316,6 +327,7 @@ fn pump(host: String, out: BufReader<std::process::ChildStdout>, tx: Sender<Even
                 Ok(FromAgent::Exit { id, code }) => Event::RemoteExit(id, code),
                 Ok(FromAgent::DirEntries { path, entries, .. }) => Event::Dir(host.clone(), path, entries),
                 Ok(FromAgent::Error { msg, .. }) => Event::AgentError(host.clone(), msg),
+                Ok(FromAgent::Ports { ports }) => Event::Ports(host.clone(), ports),
                 _ => continue,
             };
             if tx.send(ev).is_err() {

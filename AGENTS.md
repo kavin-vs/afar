@@ -22,13 +22,14 @@ Finish every change with fmt + clippy + test green. Do not bypass hooks (`--no-v
 
 | File | Owns |
 |---|---|
-| `src/main.rs` | entry, event loop, `Event` enum |
+| `src/main.rs` | entry, CLI parsing (`afar`, `afar <host>`, `agent`, `--version`, `--help`), event loop, `Event` enum |
 | `src/app.rs` | `App` state + input handling. No drawing |
 | `src/ui.rs` | geometry (`areas`, `pane_rects`) + `draw`. Reads `App`, never mutates it |
 | `src/pane.rs` | one terminal: vt100 parser + backend (local PTY, remote agent PTY, pending), key encoding |
+| `src/ports.rs` | listening-port detection (agent) + `ssh -L` forwarding (client); `start`/`stop` are no-ops under `cfg(test)` |
 | `src/files.rs` | remote file tree model (flat rows, expand/collapse/re-root). Pure data |
 | `src/hosts.rs` | `~/.ssh/config` host aliases (+ `Include`) |
-| `src/remote.rs` | client side of the agent: launch script, upload, message pump |
+| `src/remote.rs` | client side of the agent: `ssh()` base command, launch script, agent binary lookup + release download (SHA-256 checked), upload, message pump |
 | `src/proto.rs` | wire messages shared by client and agent |
 | `src/agent.rs` | remote side: PTYs over stdin/stdout |
 

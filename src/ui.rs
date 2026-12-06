@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
-use crate::app::{App, Focus, HostStatus};
+use crate::app::{App, Focus, Fwd, HostStatus};
 
 const SIDEBAR_WIDTH: u16 = 28;
 
@@ -19,26 +19,33 @@ pub struct Areas {
     /// FILES section (header row + rows); zero height when no remote pane is focused.
     pub files: Rect,
     pub file_rows: Rect,
+    /// PORTS section under FILES (header row + rows); zero height when no ports are known.
+    pub ports: Rect,
+    pub port_rows: Rect,
     pub tabbar: Rect,
     pub panes: Rect,
     pub status: Rect,
 }
 
-pub fn areas(area: Rect, show_files: bool) -> Areas {
+/// `ports` = number of ports to list (the section shows at most 6 rows and scrolls).
+pub fn areas(area: Rect, show_files: bool, ports: usize) -> Areas {
     let [body, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
     let [sidebar, main] = Layout::horizontal([Constraint::Length(SIDEBAR_WIDTH), Constraint::Min(1)]).areas(body);
     let [tabbar, panes] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
     let inner = Block::new().borders(Borders::RIGHT).inner(sidebar);
     // Row 0: app title, row 1: "HOSTS" header, rest: host list.
     let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
-    let (hosts, files) = if show_files {
-        let [h, f] = Layout::vertical([Constraint::Percentage(40), Constraint::Min(0)]).areas(list);
-        (h, f)
+    let ports_h = if show_files && ports > 0 { ports.min(6) as u16 + 1 } else { 0 };
+    let (hosts, files, ports) = if show_files {
+        let [h, f, p] =
+            Layout::vertical([Constraint::Percentage(40), Constraint::Min(0), Constraint::Length(ports_h)]).areas(list);
+        (h, f, p)
     } else {
-        (list, Rect { y: list.bottom(), height: 0, ..list })
+        let empty = Rect { y: list.bottom(), height: 0, ..list };
+        (list, empty, empty)
     };
-    let file_rows = Rect { y: files.y + 1, height: files.height.saturating_sub(1), ..files };
-    Areas { sidebar, hosts, files, file_rows, tabbar, panes, status }
+    let rows_of = |r: Rect| Rect { y: r.y + 1, height: r.height.saturating_sub(1), ..r };
+    Areas { sidebar, hosts, files, file_rows: rows_of(files), ports, port_rows: rows_of(ports), tabbar, panes, status }
 }
 
 /// Outer rects of a tab's panes: equal splits in one direction.
@@ -56,7 +63,7 @@ pub fn tab_label(i: usize, title: &str) -> String {
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
-    let a = areas(f.area(), app.files_host().is_some());
+    let a = areas(f.area(), app.files_host().is_some(), app.host_ports().map_or(0, |(_, p)| p.len()));
     draw_sidebar(f, app, &a);
     draw_tabbar(f, app, a.tabbar);
     draw_panes(f, app, a.panes);
@@ -108,6 +115,35 @@ fn draw_sidebar(f: &mut Frame, app: &App, a: &Areas) {
     if let Some(host) = app.files_host() {
         draw_files(f, app, host, a);
     }
+    if let Some((host, ports)) = app.host_ports() {
+        draw_ports(f, app, host, ports, a);
+    }
+}
+
+fn draw_ports(f: &mut Frame, app: &App, host: &str, ports: &[u16], a: &Areas) {
+    let header = Line::from(vec![" PORTS ".dark_gray().bold(), "click twice to forward".dark_gray()]);
+    f.render_widget(Paragraph::new(header), Rect { height: 1.min(a.ports.height), ..a.ports });
+    let rows: Vec<Line> = ports
+        .iter()
+        .enumerate()
+        .skip(app.port_offset)
+        .take(a.port_rows.height as usize)
+        .map(|(i, &p)| {
+            let (dot, note) = match app.forwards.get(&(host.to_string(), p)) {
+                Some(Fwd::Active(t)) => ("● ".green(), format!(" → localhost:{}", t.local)),
+                Some(Fwd::Starting) => ("◌ ".yellow(), " …".into()),
+                Some(Fwd::Failed) => ("✕ ".red(), " failed".into()),
+                None => ("○ ".dark_gray(), String::new()),
+            };
+            let line = Line::from(vec![Span::raw(" "), dot, Span::raw(p.to_string()), note.dark_gray()]);
+            match (i == app.port_sel, app.focus == Focus::Ports) {
+                (true, true) => line.style(Style::new().reversed()),
+                (true, false) => line.style(Style::new().bold()),
+                _ => line,
+            }
+        })
+        .collect();
+    f.render_widget(Paragraph::new(rows), a.port_rows);
 }
 
 fn draw_files(f: &mut Frame, app: &App, host: &str, a: &Areas) {
@@ -190,16 +226,23 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         " PREFIX  c local · % split │ · \" split ─ · x close · n/p tab · o pane · h hosts · f files · q quit"
     } else if app.focus == Focus::Sidebar {
         " type to filter · ↑↓ select · enter connect · esc clear/back · ctrl+b prefix"
+    } else if app.focus == Focus::Ports {
+        " ↑↓ select · enter forward/stop · esc terminals"
     } else if app.focus == Focus::Files {
         " ↑↓ select · enter open/expand · ← collapse/up · esc terminals"
+    } else if app.host_ports().is_some() {
+        " ctrl+b prefix · ctrl+b h hosts · ctrl+b f files · ctrl+b P ports"
     } else if app.files_host().is_some() {
         " ctrl+b prefix · ctrl+b h hosts · ctrl+b f files"
     } else {
         " ctrl+b prefix · ctrl+b h hosts"
     };
     let mut line = Line::from(hint);
+    // The message goes first: on a narrow terminal the hint is what gets cut off, not the error.
     if let Some(err) = &app.error {
-        line = Line::from(vec![Span::raw(hint), Span::raw("  "), format!(" {err} ").white().on_red()]);
+        line = Line::from(vec![format!(" {err} ").white().on_red(), Span::raw(hint)]);
+    } else if let Some(info) = &app.info {
+        line = Line::from(vec![format!(" {info} ").black().on_green(), Span::raw(hint)]);
     }
     f.render_widget(Paragraph::new(line).style(Style::new().reversed()), area);
 }
@@ -251,7 +294,7 @@ mod tests {
 
     #[test]
     fn layout_geometry() {
-        let a = areas(Rect::new(0, 0, 80, 24), false);
+        let a = areas(Rect::new(0, 0, 80, 24), false, 3);
         assert_eq!(a.sidebar, Rect::new(0, 0, SIDEBAR_WIDTH, 23));
         assert_eq!(a.hosts, Rect::new(0, 2, SIDEBAR_WIDTH - 1, 21));
         assert_eq!(a.tabbar, Rect::new(SIDEBAR_WIDTH, 0, 80 - SIDEBAR_WIDTH, 1));
@@ -265,12 +308,19 @@ mod tests {
         assert_eq!(pane_inner(Rect::new(0, 0, 10, 5)), Rect::new(1, 1, 8, 3));
         assert_eq!(tab_label(0, "web"), " 1:web ");
 
-        let f = areas(Rect::new(0, 0, 80, 24), true);
+        let f = areas(Rect::new(0, 0, 80, 24), true, 0);
         assert_eq!(f.hosts.y, 2);
         assert_eq!(f.files.y, f.hosts.bottom(), "files sit right under hosts");
         assert_eq!(f.file_rows, Rect { y: f.files.y + 1, height: f.files.height - 1, ..f.files });
         assert_eq!(f.file_rows.bottom(), 23);
         assert_eq!(a.file_rows.height, 0, "no files section without a remote pane");
+        assert_eq!(a.ports.height, 0, "ports need the files section's host");
+
+        let p = areas(Rect::new(0, 0, 80, 24), true, 3);
+        assert_eq!(p.ports.height, 4, "header + 3 rows");
+        assert_eq!(p.ports.bottom(), 23);
+        assert_eq!(p.files.bottom(), p.ports.y);
+        assert_eq!(areas(Rect::new(0, 0, 80, 40), true, 50).port_rows.height, 6, "capped, then scrolls");
     }
 
     #[test]
@@ -292,6 +342,18 @@ mod tests {
         for want in ["FILES web", "▾ /srv", "▸ src", "ctrl+b f files"] {
             assert!(text(&term).contains(want), "missing {want:?}");
         }
+
+        app.handle(crate::Event::Ports("web".into(), vec![22]));
+        app.handle(crate::Event::Ports("web".into(), vec![22, 3000]));
+        app.handle(crate::Event::Forwarded("web".into(), 3000, Ok(crate::ports::Tunnel::fake(3001))));
+        app.layout(Rect::new(0, 0, 80, 24));
+        term.draw(|f| draw(f, &app)).unwrap();
+        for want in ["PORTS", "○ 22", "● 3000 → localhost:3001", "web:3000 → localhost:3001"] {
+            assert!(text(&term).contains(want), "missing {want:?}");
+        }
+        app.info = None; // cleared by the next key press; then the hint fits
+        term.draw(|f| draw(f, &app)).unwrap();
+        assert!(text(&term).contains("ctrl+b P ports"));
     }
 
     #[test]
