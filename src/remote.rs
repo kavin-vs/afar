@@ -246,6 +246,29 @@ fn last_line(rx: mpsc::Receiver<String>) -> String {
     last_line_of(rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default().as_bytes())
 }
 
+/// What to do about a failed ssh, from its error output (case-insensitive substring match).
+pub fn hint(err: &str, host: &str) -> Option<String> {
+    let e = err.to_lowercase();
+    let has = |s: &str| e.contains(s);
+    Some(if has("host key verification failed") || has("host identification has changed") {
+        format!("host key not trusted: run `ssh {host}` once and check the key")
+    } else if has("too many authentication failures") {
+        format!("too many keys offered: set IdentitiesOnly yes + IdentityFile for {host} in ~/.ssh/config")
+    } else if has("permission denied") && has("publickey") && !has("password") && !has("keyboard-interactive") {
+        "key rejected: `ssh-add` your key, or check IdentityFile/User".into()
+    } else if has("permission denied") {
+        "needs a password: type it in the pane (key auth enables files and ports)".into()
+    } else if has("could not resolve hostname") {
+        format!("unknown host: check the name or HostName for {host} in ~/.ssh/config")
+    } else if has("timed out") || has("no route to host") || has("network is unreachable") {
+        "host unreachable: check network/VPN".into()
+    } else if has("connection refused") {
+        "connection refused: is sshd running, and is the Port right?".into()
+    } else {
+        return None;
+    })
+}
+
 /// The last non-empty line of ssh's stderr: that is where ssh puts the actual error.
 pub fn last_line_of(stderr: &[u8]) -> String {
     let s = String::from_utf8_lossy(stderr);
@@ -341,6 +364,21 @@ fn pump(host: String, out: BufReader<std::process::ChildStdout>, tx: Sender<Even
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_hints() {
+        let h = |e: &str| hint(e, "web").unwrap_or_default();
+        assert!(h("Host key verification failed.").contains("ssh web"));
+        assert!(h("@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@").contains("host key"));
+        assert!(h("me@web: Permission denied (publickey).").contains("ssh-add"));
+        assert!(h("me@web: Permission denied (publickey,password).").contains("password"));
+        assert!(h("Permission denied (keyboard-interactive).").contains("password"));
+        assert!(h("Received disconnect: Too many authentication failures").contains("IdentitiesOnly"));
+        assert!(h("ssh: Could not resolve hostname web: nodename nor servname").contains("unknown host"));
+        assert!(h("ssh: connect to host 10.0.0.9 port 22: Operation timed out").contains("unreachable"));
+        assert!(h("ssh: connect to host x port 22: Connection refused").contains("sshd"));
+        assert_eq!(hint("something new", "web"), None);
+    }
 
     #[test]
     fn script_bits() {

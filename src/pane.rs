@@ -125,6 +125,11 @@ impl Pane {
     }
 
     /// `host`, or `host:file` for an editor pane.
+    /// The visible screen as plain text.
+    pub fn screen_text(&self) -> String {
+        self.parser.lock().unwrap().screen().contents()
+    }
+
     pub fn title(&self) -> String {
         let host = self.host.as_deref().unwrap_or("local");
         match self.edit.as_deref().map(crate::files::parent_and_name) {
