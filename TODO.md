@@ -30,7 +30,7 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Mouse text selection + copy to clipboard via OSC 52
 - [ ] Sidebar click on "local" / a host while a tab for it exists: focus that tab instead of opening a new one?
 - [x] Error hints in the status bar for agent fallbacks and plain-ssh exits (key rejected, password, host key, too many keys, unknown host, unreachable, refused) (tests: `remote::tests::error_hints`, `app::tests::ssh_failures_show_a_hint`)
-- [ ] Split `app.rs` (932 lines incl. tests, over the 500-line rule in AGENTS.md): move input handling out
+- [x] Split `app.rs` (949 lines) into `app/mod.rs` (state + actions), `app/input.rs` (keys + mouse), `app/tests.rs`
 - [ ] Integration test: spawn `afar agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
 
 ## Phase 3: remote files

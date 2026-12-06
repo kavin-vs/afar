@@ -196,7 +196,7 @@ flowchart LR
 |---|---|---|
 | **0. Skeleton** ✅ | `cargo new`, TUI with sidebar + one local shell pane (portable-pty + vt100), `ctrl+b q` quit | no |
 | **1. SSH terminals** ✅ | parse `~/.ssh/config` hosts into the sidebar; connect = run `ssh -t host` **inside a local PTY**; tabs and splits; connection status from the process's exit | **no** (this already gives 80% of the value) |
-| **2. Agent** ✅ | `afar agent` subcommand, detect + upload + version check, JSON protocol, PTYs run on the agent over one ssh connection, reconnect | yes |
+| **2. Agent** ✅ | `afar agent` subcommand, detect + upload + version check, JSON protocol, PTYs run on the agent over one ssh connection (reconnect: still open, see TODO.md) | yes |
 | **3. Remote files** ✅ | sidebar file tree (`ListDir`); `Enter` opens the file in `$EDITOR` **in a remote pane** (no editor of our own) | yes |
 | **4. Ports** ✅ | agent reports listening ports; one-click forward with `ssh -O forward -L` over a ControlMaster connection (unix) or a separate `ssh -N -L` (Windows) | yes |
 | **5. Polish** | config file (`~/.config/afar/config.toml`), themes, release builds for every OS, install script | — |
@@ -233,7 +233,7 @@ afar/
 ├── Cargo.toml
 ├── src/
 │   ├── main.rs        # clap: `afar` (TUI) | `afar agent`
-│   ├── app.rs         # AppState + update(), pure
+│   ├── app/           # App state + actions (mod.rs), input.rs, tests.rs
 │   ├── ui.rs          # render(&AppState), pure
 │   ├── pane.rs        # PTY + vt100 parser per pane
 │   ├── hosts.rs       # ~/.ssh/config parser
