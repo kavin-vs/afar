@@ -1,0 +1,479 @@
+//! App state and input handling. No drawing in here.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::Sender;
+
+use crossterm::event::{Event as CtEvent, KeyEventKind};
+use ratatui::layout::{Position, Rect};
+
+use crate::Event;
+use crate::files::{Tree, parent};
+use crate::pane::Pane;
+use crate::ports::{self, Tunnel};
+use crate::proto::ToAgent;
+use crate::remote::{self, Conn};
+use crate::ui::{Areas, areas, pane_inner, pane_rects, tab_label};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Focus {
+    Sidebar,
+    Files,
+    Ports,
+    Panes,
+}
+
+/// State of one forwarded port.
+pub enum Fwd {
+    Starting,
+    Active(Tunnel),
+    Failed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HostStatus {
+    Idle,
+    Connecting,
+    Connected,
+    Failed,
+}
+
+pub struct Tab {
+    pub panes: Vec<Pane>,
+    pub focus: usize,
+    /// The first split picks the direction; later splits add panes in that direction.
+    // ponytail: one split direction per tab; switch to a split tree when mixed layouts are needed.
+    pub stacked: bool,
+}
+
+impl Tab {
+    pub fn title(&self) -> String {
+        self.panes[self.focus].title()
+    }
+}
+
+pub struct App {
+    /// Sidebar entries: `None` is the local machine.
+    pub hosts: Vec<Option<String>>,
+    /// Typed while the sidebar has focus; narrows the host list.
+    pub filter: String,
+    /// Index into `shown()`.
+    pub sel: usize,
+    pub offset: usize,
+    pub tabs: Vec<Tab>,
+    pub tab: usize,
+    pub focus: Focus,
+    pub prefix: bool,
+    pub quit: bool,
+    pub error: Option<String>,
+    failed: HashSet<String>,
+    /// Live agent connections, one per host.
+    conns: HashMap<String, Conn>,
+    connecting: HashSet<String>,
+    /// Remote file tree per host; kept while the connection lives.
+    pub trees: HashMap<String, Tree>,
+    next_req: usize,
+    /// Listening ports reported by each host's agent.
+    pub ports: HashMap<String, Vec<u16>>,
+    /// Forwards keyed by (host, remote port).
+    pub forwards: HashMap<(String, u16), Fwd>,
+    pub port_sel: usize,
+    pub port_offset: usize,
+    /// One-shot note for the status bar (cleared on the next key).
+    pub info: Option<String>,
+    area: Rect,
+    next_id: usize,
+    tx: Sender<Event>,
+}
+
+impl App {
+    pub fn new(hosts: Vec<String>, tx: Sender<Event>, area: Rect) -> Self {
+        let mut hosts: Vec<Option<String>> = hosts.into_iter().map(Some).collect();
+        hosts.insert(0, None);
+        Self {
+            hosts,
+            filter: String::new(),
+            sel: 0,
+            offset: 0,
+            tabs: vec![],
+            tab: 0,
+            focus: Focus::Sidebar,
+            prefix: false,
+            quit: false,
+            error: None,
+            failed: HashSet::new(),
+            conns: HashMap::new(),
+            connecting: HashSet::new(),
+            trees: HashMap::new(),
+            next_req: 0,
+            ports: HashMap::new(),
+            forwards: HashMap::new(),
+            port_sel: 0,
+            port_offset: 0,
+            info: None,
+            area,
+            next_id: 0,
+            tx,
+        }
+    }
+
+    /// Hosts matching the filter (case-insensitive substring). "local" counts as a name.
+    pub fn shown(&self) -> Vec<&Option<String>> {
+        let f = self.filter.to_lowercase();
+        self.hosts.iter().filter(|h| h.as_deref().unwrap_or("local").to_lowercase().contains(&f)).collect()
+    }
+
+    /// The host whose files the sidebar shows: the focused pane's host, when it runs on the agent.
+    pub fn files_host(&self) -> Option<&str> {
+        let tab = self.tabs.get(self.tab)?;
+        let p = tab.panes.get(tab.focus)?;
+        p.host.as_deref().filter(|h| p.is_remote() && self.conns.contains_key(*h))
+    }
+
+    pub fn areas(&self) -> Areas {
+        let n = self.host_ports().map_or(0, |(_, p)| p.len());
+        areas(self.area, self.files_host().is_some(), n)
+    }
+
+    /// Ports of the host whose files are shown, if it reported any.
+    pub fn host_ports(&self) -> Option<(&str, &Vec<u16>)> {
+        let h = self.files_host()?;
+        self.ports.get(h).filter(|p| !p.is_empty()).map(|p| (h, p))
+    }
+
+    fn selected_port(&self) -> Option<(String, u16)> {
+        self.host_ports().and_then(|(h, p)| p.get(self.port_sel).map(|&p| (h.to_string(), p)))
+    }
+
+    fn start_forward(&mut self, host: &str, port: u16) {
+        self.forwards.insert((host.to_string(), port), Fwd::Starting);
+        ports::start(host.to_string(), port, self.tx.clone());
+    }
+
+    /// Click/enter on a port: forward it, or stop the forward.
+    fn toggle_forward(&mut self, host: String, port: u16) {
+        match self.forwards.remove(&(host.clone(), port)) {
+            Some(Fwd::Active(t)) => {
+                self.info = Some(format!("stopped forwarding {host}:{port}"));
+                ports::stop(host, port, t);
+            }
+            // Removing the entry cancels it: `Forwarded` will undo the forward when it lands.
+            Some(Fwd::Starting) => {}
+            Some(Fwd::Failed) | None => self.start_forward(&host, port),
+        }
+    }
+
+    fn on_forwarded(&mut self, host: String, port: u16, res: Result<Tunnel, String>) {
+        let key = (host.clone(), port);
+        let starting = matches!(self.forwards.get(&key), Some(Fwd::Starting));
+        match res {
+            Ok(t) if starting => {
+                self.info = Some(format!("{host}:{port} → localhost:{}", t.local));
+                self.forwards.insert(key, Fwd::Active(t));
+            }
+            Err(e) if starting => {
+                self.error = Some(format!("forward {host}:{port}: {e}"));
+                self.forwards.insert(key, Fwd::Failed);
+            }
+            // Stopped or disconnected while starting.
+            Ok(t) => ports::stop(host, port, t),
+            Err(_) => {}
+        }
+    }
+
+    fn list_dir(&mut self, host: &str, path: String) {
+        if let Some(c) = self.conns.get(host) {
+            self.next_req += 1;
+            remote::send(&c.stdin, &ToAgent::ListDir { req: self.next_req, path });
+        }
+    }
+
+    /// Selections are clamped where they change, not later in `layout()`: keys arriving in one batch
+    /// (fast typing, paste) are handled before the next layout.
+    fn last_host(&self) -> usize {
+        self.shown().len().saturating_sub(1)
+    }
+
+    fn selected(&self) -> Option<Option<String>> {
+        self.shown().get(self.sel).map(|h| (*h).clone())
+    }
+
+    pub fn status(&self, host: &Option<String>) -> HostStatus {
+        let live = self.tabs.iter().flat_map(|t| &t.panes).any(|p| &p.host == host && p.exit_code.is_none());
+        match host {
+            Some(h) if self.connecting.contains(h) => HostStatus::Connecting,
+            Some(h) if self.conns.contains_key(h) => HostStatus::Connected,
+            _ if live => HostStatus::Connected,
+            Some(h) if self.failed.contains(h) => HostStatus::Failed,
+            _ => HostStatus::Idle,
+        }
+    }
+
+    /// Records the screen size and resizes every pane to fit. Call before each draw.
+    pub fn layout(&mut self, area: Rect) {
+        self.area = area;
+        let a = self.areas();
+        match self.files_host().map(str::to_string) {
+            Some(h) if !self.trees.contains_key(&h) => {
+                self.trees.insert(h.clone(), Tree::default());
+                self.list_dir(&h, String::new()); // home
+            }
+            Some(h) => self.trees.get_mut(&h).unwrap().clamp(a.file_rows.height as usize),
+            None if self.focus == Focus::Files => self.focus = Focus::Panes,
+            None => {}
+        }
+        let n = self.host_ports().map_or(0, |(_, p)| p.len());
+        if n == 0 && self.focus == Focus::Ports {
+            self.focus = Focus::Panes;
+        }
+        self.port_sel = self.port_sel.min(n.saturating_sub(1));
+        let visible = (a.port_rows.height as usize).max(1);
+        self.port_offset = self.port_offset.min(self.port_sel).max((self.port_sel + 1).saturating_sub(visible));
+        self.sel = self.sel.min(self.shown().len().saturating_sub(1));
+        let visible = (a.hosts.height as usize).max(1);
+        self.offset = self.offset.min(self.sel).max((self.sel + 1).saturating_sub(visible));
+        for tab in &mut self.tabs {
+            let rects = pane_rects(a.panes, tab.panes.len(), tab.stacked);
+            for (pane, rect) in tab.panes.iter_mut().zip(rects) {
+                let inner = pane_inner(rect);
+                pane.resize(inner.height.max(1), inner.width.max(1));
+            }
+        }
+    }
+
+    /// Remote hosts go through the agent: attach now if connected, otherwise start connecting and return a pending pane.
+    fn spawn(&mut self, host: Option<String>, edit: Option<String>) -> Option<Pane> {
+        let inner = pane_inner(self.areas().panes);
+        let (rows, cols) = (inner.height.max(1), inner.width.max(1));
+        self.next_id += 1;
+        if let Some(h) = host.clone() {
+            self.failed.remove(&h);
+            let mut pane = Pane::pending(self.next_id, h.clone(), rows, cols);
+            pane.edit = edit;
+            if let Some(conn) = self.conns.get(&h) {
+                pane.attach(conn.stdin.clone());
+            } else if self.connecting.insert(h.clone()) {
+                remote::connect(h, self.tx.clone());
+            }
+            return Some(pane);
+        }
+        match Pane::local(self.next_id, None, rows, cols, self.tx.clone()) {
+            Ok(p) => {
+                self.error = None;
+                Some(p)
+            }
+            Err(e) => {
+                self.error = Some(format!("spawn failed: {e}"));
+                None
+            }
+        }
+    }
+
+    pub fn open_tab(&mut self, host: Option<String>) {
+        self.open_tab_with(host, None);
+    }
+
+    /// `afar <host>`: select the host in the sidebar (adding it if ssh config doesn't list it) and connect.
+    pub fn open_host(&mut self, host: String) {
+        let h = Some(host.clone());
+        if !self.hosts.contains(&h) {
+            self.hosts.insert(1, h.clone()); // right under "local"
+        }
+        self.sel = self.shown().iter().position(|x| **x == h).unwrap_or(0);
+        self.open_tab(h);
+    }
+
+    fn open_tab_with(&mut self, host: Option<String>, edit: Option<String>) {
+        if let Some(pane) = self.spawn(host, edit) {
+            self.tabs.push(Tab { panes: vec![pane], focus: 0, stacked: false });
+            self.tab = self.tabs.len() - 1;
+            self.focus = Focus::Panes;
+        }
+    }
+
+    /// A new pane on the same host as the focused one.
+    fn split(&mut self, stacked: bool) {
+        let Some(host) = self.tabs.get(self.tab).map(|t| t.panes[t.focus].host.clone()) else { return };
+        if let Some(pane) = self.spawn(host, None) {
+            let tab = &mut self.tabs[self.tab];
+            if tab.panes.len() == 1 {
+                tab.stacked = stacked;
+            }
+            tab.focus += 1;
+            tab.panes.insert(tab.focus, pane);
+            self.focus = Focus::Panes;
+        }
+    }
+
+    fn close_pane(&mut self) {
+        if let Some(id) = self.tabs.get(self.tab).map(|t| t.panes[t.focus].id) {
+            self.remove_pane(id);
+        }
+    }
+
+    fn remove_pane(&mut self, id: usize) {
+        let Some((ti, pi)) =
+            self.tabs.iter().enumerate().find_map(|(ti, t)| t.panes.iter().position(|p| p.id == id).map(|pi| (ti, pi)))
+        else {
+            return;
+        };
+        let tab = &mut self.tabs[ti];
+        tab.panes.remove(pi);
+        if tab.focus > pi || tab.focus >= tab.panes.len() {
+            tab.focus = tab.focus.saturating_sub(1);
+        }
+        if tab.panes.is_empty() {
+            self.tabs.remove(ti);
+            if self.tab > ti || self.tab >= self.tabs.len() {
+                self.tab = self.tab.saturating_sub(1);
+            }
+        }
+        if self.tabs.is_empty() {
+            self.focus = Focus::Sidebar;
+        }
+    }
+
+    fn restart_focused(&mut self) {
+        let Some((host, edit)) =
+            self.tabs.get(self.tab).map(|t| (t.panes[t.focus].host.clone(), t.panes[t.focus].edit.clone()))
+        else {
+            return;
+        };
+        if let Some(pane) = self.spawn(host, edit) {
+            let tab = &mut self.tabs[self.tab];
+            tab.panes[tab.focus] = pane;
+        }
+    }
+
+    fn pane_mut(&mut self, id: usize) -> Option<&mut Pane> {
+        self.tabs.iter_mut().flat_map(|t| &mut t.panes).find(|p| p.id == id)
+    }
+
+    fn on_connected(&mut self, host: String, res: Result<Conn, String>) {
+        self.connecting.remove(&host);
+        let pending = self
+            .tabs
+            .iter_mut()
+            .flat_map(|t| &mut t.panes)
+            .filter(|p| p.host.as_ref() == Some(&host) && p.is_pending());
+        match res {
+            Ok(conn) => {
+                for p in pending {
+                    p.attach(conn.stdin.clone());
+                }
+                remote::send(&conn.stdin, &ToAgent::WatchPorts);
+                self.conns.insert(host, conn);
+            }
+            // No agent: run plain `ssh host` in a local PTY instead. It can show prompts and errors to the user.
+            Err(reason) => {
+                for p in pending {
+                    let (r, c) = p.parser.lock().unwrap().screen().size();
+                    match Pane::local(p.id, p.host.clone(), r.get(), c.get(), self.tx.clone()) {
+                        Ok(local) => *p = local,
+                        Err(e) => {
+                            p.feed(format!("{e}\r\n").as_bytes());
+                            p.exit_code = Some(1);
+                        }
+                    }
+                }
+                // The hint is what to do; the raw reason is the fallback when we don't recognize the error.
+                let why = remote::hint(&reason, &host).unwrap_or(reason);
+                self.error = Some(format!("{host}: plain ssh, {why}"));
+            }
+        }
+    }
+
+    fn focused_pane(&mut self) -> Option<&mut Pane> {
+        let tab = self.tabs.get_mut(self.tab)?;
+        tab.panes.get_mut(tab.focus)
+    }
+
+    fn cycle(i: usize, len: usize, fwd: bool) -> usize {
+        if len == 0 {
+            0
+        } else if fwd {
+            (i + 1) % len
+        } else {
+            (i + len - 1) % len
+        }
+    }
+
+    pub fn handle(&mut self, ev: Event) {
+        match ev {
+            Event::Output => {}
+            Event::Exited(id) => {
+                let failed = self.tabs.iter_mut().flat_map(|t| &mut t.panes).find(|p| p.id == id).and_then(|p| {
+                    p.mark_exited();
+                    (p.exit_code == Some(255)).then(|| p.host.clone()).flatten().map(|h| (h, p.screen_text()))
+                });
+                // A plain ssh pane exited 255: ssh printed why in the pane, so turn that into a hint.
+                if let Some((h, text)) = failed {
+                    if let Some(why) = remote::hint(&text, &h) {
+                        self.error = Some(format!("{h}: {why}"));
+                    }
+                    self.failed.insert(h);
+                }
+            }
+            Event::Connected(host, res) => self.on_connected(host, res),
+            Event::RemoteData(id, data) => {
+                if let Some(p) = self.pane_mut(id) {
+                    p.feed(&data);
+                }
+            }
+            Event::RemoteExit(id, code) => {
+                let Some(p) = self.pane_mut(id) else { return };
+                p.exit_code = Some(code);
+                // A clean editor exit closes its tab, like closing a file tab in VS Code.
+                if code == 0 && p.edit.is_some() {
+                    self.remove_pane(id);
+                }
+            }
+            Event::Dir(host, path, entries) => {
+                if let Some(t) = self.trees.get_mut(&host) {
+                    t.apply(&path, entries);
+                }
+            }
+            Event::AgentError(host, msg) => self.error = Some(format!("{host}: {msg}")),
+            Event::Ports(host, now) => {
+                // VS Code behavior: a port that starts listening after we connected is forwarded automatically.
+                for p in ports::new_ports(self.ports.get(&host), &now) {
+                    if !self.forwards.contains_key(&(host.clone(), p)) {
+                        self.start_forward(&host, p);
+                    }
+                }
+                self.ports.insert(host, now);
+            }
+            Event::Forwarded(host, port, res) => self.on_forwarded(host, port, res),
+            Event::Disconnected(host) => {
+                self.conns.remove(&host);
+                self.trees.remove(&host);
+                self.ports.remove(&host);
+                // The ControlMaster (and with it every forward) goes away with the connection.
+                self.forwards.retain(|(h, _), _| h != &host);
+                self.failed.insert(host.clone());
+                for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+                    if p.host.as_ref() == Some(&host) && p.is_remote() && p.exit_code.is_none() {
+                        p.feed(b"\r\n[connection lost]\r\n");
+                        p.exit_code = Some(255);
+                    }
+                }
+            }
+            Event::Input(CtEvent::Key(key)) if key.kind != KeyEventKind::Release => self.on_key(key),
+            Event::Input(CtEvent::Mouse(m)) => self.on_mouse(m.kind, Position::new(m.column, m.row)),
+            Event::Input(_) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Pretends `host` is connected; returns the buffer that collects messages sent to its agent.
+    pub fn fake_conn(&mut self, host: &str) -> std::sync::Arc<std::sync::Mutex<Vec<u8>>> {
+        let (conn, buf) = Conn::fake();
+        self.conns.insert(host.into(), conn);
+        buf
+    }
+}
+
+mod input;
+#[cfg(test)]
+mod tests;

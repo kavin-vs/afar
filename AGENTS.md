@@ -23,7 +23,9 @@ Finish every change with fmt + clippy + test green. Do not bypass hooks (`--no-v
 | File | Owns |
 |---|---|
 | `src/main.rs` | entry, CLI parsing (`afar`, `afar <host>`, `agent`, `--version`, `--help`), event loop, `Event` enum |
-| `src/app.rs` | `App` state + input handling. No drawing |
+| `src/app/mod.rs` | `App` state and actions (open/split/close, connection events). No drawing |
+| `src/app/input.rs` | keyboard and mouse → `App` actions |
+| `src/app/tests.rs` | `App` tests, using `Pane::pending` and `App::fake_conn` instead of real ssh |
 | `src/ui.rs` | geometry (`areas`, `pane_rects`) + `draw`. Reads `App`, never mutates it |
 | `src/pane.rs` | one terminal: vt100 parser + backend (local PTY, remote agent PTY, pending), key encoding |
 | `src/ports.rs` | listening-port detection (agent) + `ssh -L` forwarding (client); `start`/`stop` are no-ops under `cfg(test)` |
