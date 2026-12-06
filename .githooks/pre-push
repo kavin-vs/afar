@@ -1,8 +1,28 @@
 #!/usr/bin/env bash
-# Same checks as CI. Enable once per clone: git config core.hooksPath .githooks
+# Runs the CI checks on the exact commits being pushed, in a throwaway worktree,
+# so uncommitted or unrelated work in your checkout can neither fail nor fake-pass the push.
+# Enable once per clone: git config core.hooksPath .githooks
 set -euo pipefail
-cd "$(git rev-parse --show-toplevel)"
-echo "pre-push: fmt, clippy, test"
-cargo fmt --all --check
-RUSTFLAGS="-D warnings" cargo clippy --locked --all-targets --quiet
-cargo test --locked --quiet
+root="$(git rev-parse --show-toplevel)"
+# Shared build cache, so repeat pushes are incremental (inside the gitignored /target).
+export CARGO_TARGET_DIR="$root/target/pre-push"
+zero=0000000000000000000000000000000000000000
+tested=" "
+
+# stdin: <local ref> <local sha> <remote ref> <remote sha>, one line per ref being pushed
+while read -r _ sha _ _; do
+    [[ "$sha" == "$zero" || "$tested" == *" $sha "* ]] && continue # branch delete, or already checked
+    tested+="$sha "
+    tmp="$(mktemp -d)"
+    trap 'git -C "$root" worktree remove --force "$tmp" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+    git -C "$root" worktree add --quiet --detach "$tmp" "$sha"
+    echo "pre-push: checking $(git -C "$root" log -1 --format='%h %s' "$sha")"
+    (
+        cd "$tmp"
+        cargo fmt --all --check
+        RUSTFLAGS="-D warnings" cargo clippy --locked --all-targets --quiet
+        cargo test --locked --quiet
+    )
+    git -C "$root" worktree remove --force "$tmp"
+    trap - EXIT
+done
