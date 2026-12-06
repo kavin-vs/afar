@@ -1,0 +1,55 @@
+# TODO
+
+What is left to reach the goal in `PLAN.md`. Ordered by
+phase; take items top-down. Each item names the test that proves it (see `AGENTS.md` → Tests).
+
+Legend: `[ ]` open · `[x]` done.
+
+## Done (phases 0–2)
+- [x] TUI skeleton: sidebar, tab bar, status bar, local shell pane (portable-pty + vt100)
+- [x] `~/.ssh/config` hosts with `Include`, type-to-filter sidebar
+- [x] Tabs and splits (`ctrl+b` prefix), mouse focus for hosts/tabs/panes
+- [x] `afar agent`: detect `uname`, upload over ssh stdin, content-hash versioning, JSON-lines protocol
+- [x] Fallback to plain `ssh` pane when the agent cannot run (password, unknown host key, no binary)
+- [x] Repo setup: CI (fmt/clippy/test on 3 OSes), release workflow, pre-push hook, AGENTS.md
+
+## Phase 2.5: hardening what exists
+- [ ] Reconnect: `r` on a disconnected host reconnects and reopens its panes (test: `App` handles `Disconnected` → `Connected`)
+- [ ] Move `remote::send` off the UI thread (writer thread per connection) so a slow link never stalls typing
+- [ ] Scrollback view: mouse wheel / `ctrl+b [` scrolls the focused pane (vt100 already keeps 1000 lines)
+- [ ] Split tree instead of one direction per tab, so `%` then `"` nests (test: geometry of nested splits)
+- [ ] Drag a split border to resize
+- [ ] Mouse text selection + copy to clipboard via OSC 52
+- [ ] Sidebar click on "local" / a host while a tab for it exists: focus that tab instead of opening a new one?
+- [ ] Error hints in the status bar (`Permission denied` → `ssh-add`, `Host key verification failed` → run `ssh host` once) (test: stderr line → hint mapping)
+- [ ] Integration test: spawn `afar agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
+
+## Phase 3: remote files
+- [x] `proto`: `ListDir {req, path}` → `DirEntries {req, path, entries}`; `Error {req, msg}`; `Edit {id, rows, cols, path}`
+- [x] Agent implements `ListDir` (test: `agent::tests::list_dir_sorts_dirs_first_and_resolves_path`)
+- [x] Sidebar "FILES" section for the focused host: expand/collapse with mouse and keys (`ctrl+b f`)
+- [x] `Enter` on a file opens `$EDITOR <path>` in a new remote tab; a clean editor exit closes the tab
+- [x] `just agents`: cross-build static Linux agents into `~/.afar/agents`
+- [~] Remember last opened directory per host: kept while connected; across restarts → with "Persist layout" (phase 5)
+- [ ] Refresh: re-list an open directory (`r` in the file tree) and after an editor tab closes
+- [ ] Hidden-files toggle (`.` in the file tree), like VS Code's `files.exclude`
+
+## Phase 4: ports
+- [ ] Agent reports listening TCP ports (`/proc/net/tcp{,6}` on Linux, `lsof` fallback on macOS) (test: parse fixture of `/proc/net/tcp`)
+- [ ] Sidebar "PORTS" section; click to forward with `ssh -O forward -L` over the ControlMaster (unix)
+- [ ] Windows local: separate `ssh -N -L` process per forward
+- [ ] Auto-detect new ports and offer to forward (VS Code behavior)
+
+## Phase 5: polish and distribution
+- [ ] `clap` CLI: `afar`, `afar agent`, `afar --version`, `afar <host>` (open straight into a host)
+- [ ] Config file `~/.config/afar/config.toml`: keybindings, prefix key, sidebar width, theme
+- [ ] Download the agent for other platforms from the GitHub release (verify against `SHA256SUMS`) instead of `~/.afar/agents`
+- [ ] `install.sh` (curl | sh) and Homebrew formula
+- [ ] Persist layout (tabs, splits, hosts) and restore on start
+- [ ] Detach/reattach: agent keeps shells alive across a dropped connection (needs a background agent per host; design first)
+- [ ] Windows remotes via PowerShell — out of scope until asked
+
+## Repo / community
+- [ ] Turn on branch protection for `main`: require the CI `check` jobs and the `pr-title` job
+- [ ] `CHANGELOG.md` once the first release is tagged
+- [ ] Screenshot / GIF in README

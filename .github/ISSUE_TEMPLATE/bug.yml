@@ -1,0 +1,16 @@
+name: Bug report
+description: Something you reproduced yourself
+labels: [bug]
+body:
+  - type: textarea
+    attributes: { label: What happened }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: What you expected }
+    validations: { required: true }
+  - type: textarea
+    attributes: { label: Shortest steps to reproduce }
+    validations: { required: true }
+  - type: input
+    attributes: { label: "afar version, local OS, remote OS, terminal" }
+    validations: { required: true }

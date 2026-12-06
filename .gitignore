@@ -1,0 +1,22 @@
+# Build output
+/target
+
+# Local agent binaries / cross builds (see PLAN.md §8b): never commit binaries
+/dist
+*.tar.gz
+*.zip
+
+# Secrets and machine-local settings
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
