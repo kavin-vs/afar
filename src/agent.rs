@@ -50,6 +50,7 @@ fn handle(msg: ToAgent, ptys: &mut HashMap<usize, Pty>, tx: &Sender<FromAgent>) 
     match msg {
         ToAgent::Open { id, rows, cols } => start(id, rows, cols, None, ptys, tx),
         ToAgent::Edit { id, rows, cols, path } => start(id, rows, cols, Some(path), ptys, tx),
+        ToAgent::WatchPorts => crate::ports::watch(tx.clone()),
         ToAgent::ListDir { req, path } => {
             // Own thread: a slow disk or NFS mount must not stall keystrokes to the shells.
             let tx = tx.clone();

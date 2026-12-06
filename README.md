@@ -15,9 +15,11 @@ binary: no Electron, no daemon to set up, nothing to install on the server by ha
   2FA work exactly as they do today. A host that wants a password still works: it opens as a plain `ssh` pane.
 - **Keyboard and mouse.** tmux-style `ctrl+b` prefix keys, and click to connect, switch tabs or focus a pane.
 - **Browse remote files.** A file tree for the current host. Open any file in your `$EDITOR`, on the server.
+- **Port forwarding.** The sidebar lists the ports listening on the host. Forward one with a click; a server you
+  start after connecting is forwarded to `localhost` automatically.
 
-> **Status: early.** Terminals, hosts, tabs, splits, the agent and the file tree work. Port forwarding is
-> next. See [TODO.md](TODO.md) for the roadmap.
+> **Status: early.** Terminals, hosts, tabs, splits, the agent, the file tree and port forwarding work.
+> See [TODO.md](TODO.md) for the roadmap.
 
 ## Install
 
@@ -30,7 +32,9 @@ Or download a prebuilt binary from [Releases](https://github.com/kavin-vs/afar/r
 ## Use
 
 ```bash
-afar
+afar              # pick a host from ~/.ssh/config in the sidebar
+afar web-1        # connect straight to a host (ssh config alias or user@host)
+afar --help
 ```
 
 | Key | Action |
@@ -43,6 +47,7 @@ afar
 | `ctrl+b o` or arrows | next pane |
 | `ctrl+b h` | focus hosts |
 | `ctrl+b f` | focus the file tree (↑↓ move, enter/→ expand or open in `$EDITOR`, ← collapse) |
+| `ctrl+b P` | focus ports (enter forwards / stops; ports that open after you connect forward automatically) |
 | `ctrl+b q` | quit |
 
 ### Servers on a different OS or CPU

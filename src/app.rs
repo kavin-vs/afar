@@ -9,6 +9,7 @@ use ratatui::layout::{Position, Rect};
 use crate::Event;
 use crate::files::{Tree, parent};
 use crate::pane::Pane;
+use crate::ports::{self, Tunnel};
 use crate::proto::ToAgent;
 use crate::remote::{self, Conn};
 use crate::ui::{Areas, areas, pane_inner, pane_rects, tab_label};
@@ -17,7 +18,15 @@ use crate::ui::{Areas, areas, pane_inner, pane_rects, tab_label};
 pub enum Focus {
     Sidebar,
     Files,
+    Ports,
     Panes,
+}
+
+/// State of one forwarded port.
+pub enum Fwd {
+    Starting,
+    Active(Tunnel),
+    Failed,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -63,6 +72,14 @@ pub struct App {
     /// Remote file tree per host; kept while the connection lives.
     pub trees: HashMap<String, Tree>,
     next_req: usize,
+    /// Listening ports reported by each host's agent.
+    pub ports: HashMap<String, Vec<u16>>,
+    /// Forwards keyed by (host, remote port).
+    pub forwards: HashMap<(String, u16), Fwd>,
+    pub port_sel: usize,
+    pub port_offset: usize,
+    /// One-shot note for the status bar (cleared on the next key).
+    pub info: Option<String>,
     area: Rect,
     next_id: usize,
     tx: Sender<Event>,
@@ -88,6 +105,11 @@ impl App {
             connecting: HashSet::new(),
             trees: HashMap::new(),
             next_req: 0,
+            ports: HashMap::new(),
+            forwards: HashMap::new(),
+            port_sel: 0,
+            port_offset: 0,
+            info: None,
             area,
             next_id: 0,
             tx,
@@ -108,7 +130,54 @@ impl App {
     }
 
     pub fn areas(&self) -> Areas {
-        areas(self.area, self.files_host().is_some())
+        let n = self.host_ports().map_or(0, |(_, p)| p.len());
+        areas(self.area, self.files_host().is_some(), n)
+    }
+
+    /// Ports of the host whose files are shown, if it reported any.
+    pub fn host_ports(&self) -> Option<(&str, &Vec<u16>)> {
+        let h = self.files_host()?;
+        self.ports.get(h).filter(|p| !p.is_empty()).map(|p| (h, p))
+    }
+
+    fn selected_port(&self) -> Option<(String, u16)> {
+        self.host_ports().and_then(|(h, p)| p.get(self.port_sel).map(|&p| (h.to_string(), p)))
+    }
+
+    fn start_forward(&mut self, host: &str, port: u16) {
+        self.forwards.insert((host.to_string(), port), Fwd::Starting);
+        ports::start(host.to_string(), port, self.tx.clone());
+    }
+
+    /// Click/enter on a port: forward it, or stop the forward.
+    fn toggle_forward(&mut self, host: String, port: u16) {
+        match self.forwards.remove(&(host.clone(), port)) {
+            Some(Fwd::Active(t)) => {
+                self.info = Some(format!("stopped forwarding {host}:{port}"));
+                ports::stop(host, port, t);
+            }
+            // Removing the entry cancels it: `Forwarded` will undo the forward when it lands.
+            Some(Fwd::Starting) => {}
+            Some(Fwd::Failed) | None => self.start_forward(&host, port),
+        }
+    }
+
+    fn on_forwarded(&mut self, host: String, port: u16, res: Result<Tunnel, String>) {
+        let key = (host.clone(), port);
+        let starting = matches!(self.forwards.get(&key), Some(Fwd::Starting));
+        match res {
+            Ok(t) if starting => {
+                self.info = Some(format!("{host}:{port} → localhost:{}", t.local));
+                self.forwards.insert(key, Fwd::Active(t));
+            }
+            Err(e) if starting => {
+                self.error = Some(format!("forward {host}:{port}: {e}"));
+                self.forwards.insert(key, Fwd::Failed);
+            }
+            // Stopped or disconnected while starting.
+            Ok(t) => ports::stop(host, port, t),
+            Err(_) => {}
+        }
     }
 
     fn list_dir(&mut self, host: &str, path: String) {
@@ -152,6 +221,13 @@ impl App {
             None if self.focus == Focus::Files => self.focus = Focus::Panes,
             None => {}
         }
+        let n = self.host_ports().map_or(0, |(_, p)| p.len());
+        if n == 0 && self.focus == Focus::Ports {
+            self.focus = Focus::Panes;
+        }
+        self.port_sel = self.port_sel.min(n.saturating_sub(1));
+        let visible = (a.port_rows.height as usize).max(1);
+        self.port_offset = self.port_offset.min(self.port_sel).max((self.port_sel + 1).saturating_sub(visible));
         self.sel = self.sel.min(self.shown().len().saturating_sub(1));
         let visible = (a.hosts.height as usize).max(1);
         self.offset = self.offset.min(self.sel).max((self.sel + 1).saturating_sub(visible));
@@ -194,6 +270,16 @@ impl App {
 
     pub fn open_tab(&mut self, host: Option<String>) {
         self.open_tab_with(host, None);
+    }
+
+    /// `afar <host>`: select the host in the sidebar (adding it if ssh config doesn't list it) and connect.
+    pub fn open_host(&mut self, host: String) {
+        let h = Some(host.clone());
+        if !self.hosts.contains(&h) {
+            self.hosts.insert(1, h.clone()); // right under "local"
+        }
+        self.sel = self.shown().iter().position(|x| **x == h).unwrap_or(0);
+        self.open_tab(h);
     }
 
     fn open_tab_with(&mut self, host: Option<String>, edit: Option<String>) {
@@ -274,6 +360,7 @@ impl App {
                 for p in pending {
                     p.attach(conn.stdin.clone());
                 }
+                remote::send(&conn.stdin, &ToAgent::WatchPorts);
                 self.conns.insert(host, conn);
             }
             // No agent: run plain `ssh host` in a local PTY instead. It can show prompts and errors to the user.
@@ -340,9 +427,22 @@ impl App {
                 }
             }
             Event::AgentError(host, msg) => self.error = Some(format!("{host}: {msg}")),
+            Event::Ports(host, now) => {
+                // VS Code behavior: a port that starts listening after we connected is forwarded automatically.
+                for p in ports::new_ports(self.ports.get(&host), &now) {
+                    if !self.forwards.contains_key(&(host.clone(), p)) {
+                        self.start_forward(&host, p);
+                    }
+                }
+                self.ports.insert(host, now);
+            }
+            Event::Forwarded(host, port, res) => self.on_forwarded(host, port, res),
             Event::Disconnected(host) => {
                 self.conns.remove(&host);
                 self.trees.remove(&host);
+                self.ports.remove(&host);
+                // The ControlMaster (and with it every forward) goes away with the connection.
+                self.forwards.retain(|(h, _), _| h != &host);
                 self.failed.insert(host.clone());
                 for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
                     if p.host.as_ref() == Some(&host) && p.is_remote() && p.exit_code.is_none() {
@@ -358,6 +458,7 @@ impl App {
     }
 
     fn on_key(&mut self, key: KeyEvent) {
+        self.info = None;
         let is_prefix = key.code == KeyCode::Char('b') && key.modifiers.contains(KeyModifiers::CONTROL);
         if self.prefix {
             self.prefix = false;
@@ -388,6 +489,7 @@ impl App {
                 }
                 KeyCode::Char('h') | KeyCode::Char('s') => self.focus = Focus::Sidebar,
                 KeyCode::Char('f') if self.files_host().is_some() => self.focus = Focus::Files,
+                KeyCode::Char('P') if self.host_ports().is_some() => self.focus = Focus::Ports,
                 _ => {}
             }
             return;
@@ -420,6 +522,22 @@ impl App {
                 _ => {}
             },
             Focus::Files => self.on_files_key(key.code),
+            Focus::Ports => {
+                let last = self.host_ports().map_or(0, |(_, p)| p.len().saturating_sub(1));
+                match key.code {
+                    KeyCode::Up => self.port_sel = self.port_sel.saturating_sub(1),
+                    KeyCode::Down => self.port_sel = (self.port_sel + 1).min(last),
+                    KeyCode::Home => self.port_sel = 0,
+                    KeyCode::End => self.port_sel = last,
+                    KeyCode::Enter => {
+                        if let Some((h, p)) = self.selected_port() {
+                            self.toggle_forward(h, p);
+                        }
+                    }
+                    KeyCode::Esc => self.focus = Focus::Panes,
+                    _ => {}
+                }
+            }
             Focus::Panes => {
                 let Some(p) = self.focused_pane() else { return };
                 if p.exit_code.is_none() {
@@ -488,6 +606,17 @@ impl App {
                     }
                 } else if a.file_rows.contains(at) {
                     self.on_files_click(at.y, a.file_rows);
+                } else if a.port_rows.contains(at) {
+                    // Like files: the first click selects, a click on the selected row toggles the forward.
+                    let i = self.port_offset + (at.y - a.port_rows.y) as usize;
+                    let again = self.focus == Focus::Ports && self.port_sel == i;
+                    if self.host_ports().is_some_and(|(_, p)| i < p.len()) {
+                        self.focus = Focus::Ports;
+                        self.port_sel = i;
+                        if again && let Some((h, p)) = self.selected_port() {
+                            self.toggle_forward(h, p);
+                        }
+                    }
                 } else if a.sidebar.contains(at) {
                     self.focus = Focus::Sidebar;
                 } else if a.tabbar.contains(at) {
@@ -617,6 +746,77 @@ mod tests {
             app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
         }
         assert_eq!(app.selected(), Some(Some("web".into())), "host list clamps too");
+    }
+
+    #[test]
+    fn ports_auto_forward_toggle_and_cleanup() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec!["web".into()], tx, Rect::new(0, 0, 100, 30));
+        let buf = app.fake_conn("web");
+        app.open_tab(Some("web".into()));
+        app.layout(app.area);
+        sent(&buf);
+        let (c, _) = Conn::fake();
+        app.on_connected("web".into(), Ok(c));
+        // on_connected replaced the conn with a new fake; we only check the message went to it via its own buffer.
+        let buf = app.fake_conn("web");
+        let key_of = |p: u16| ("web".to_string(), p);
+
+        app.handle(Event::Ports("web".into(), vec![22, 5432]));
+        assert!(app.forwards.is_empty(), "ports present at connect are listed, not forwarded");
+        app.handle(Event::Ports("web".into(), vec![22, 3000, 5432]));
+        assert!(matches!(app.forwards.get(&key_of(3000)), Some(Fwd::Starting)), "new port auto-forwards");
+        app.handle(Event::Forwarded("web".into(), 3000, Ok(Tunnel::fake(3000))));
+        assert!(matches!(app.forwards.get(&key_of(3000)), Some(Fwd::Active(t)) if t.local == 3000));
+        assert!(app.info.as_deref().unwrap().contains("localhost:3000"));
+
+        // Keyboard: ctrl+b P, select 3000 (row 1), enter stops; enter again restarts; a failure is shown.
+        app.layout(app.area);
+        prefixed(&mut app, KeyCode::Char('P'));
+        assert_eq!(app.focus, Focus::Ports);
+        key(&mut app, KeyCode::Down);
+        key(&mut app, KeyCode::Enter);
+        assert!(!app.forwards.contains_key(&key_of(3000)), "enter stops an active forward");
+        key(&mut app, KeyCode::Enter);
+        assert!(matches!(app.forwards.get(&key_of(3000)), Some(Fwd::Starting)));
+        app.handle(Event::Forwarded("web".into(), 3000, Err("bind: in use".into())));
+        assert!(matches!(app.forwards.get(&key_of(3000)), Some(Fwd::Failed)));
+        assert!(app.error.as_deref().unwrap().contains("bind: in use"));
+
+        // Toggling while starting cancels; the late success is undone, not shown as active.
+        key(&mut app, KeyCode::Enter); // failed → starting
+        key(&mut app, KeyCode::Enter); // starting → cancelled
+        app.handle(Event::Forwarded("web".into(), 3000, Ok(Tunnel::fake(3000))));
+        assert!(!app.forwards.contains_key(&key_of(3000)));
+        assert!(sent(&buf).is_empty(), "forwarding never goes through the agent channel");
+
+        app.start_forward("web", 5432);
+        app.handle(Event::Disconnected("web".into()));
+        assert!(app.forwards.is_empty() && app.ports.is_empty());
+        app.layout(app.area);
+        assert_ne!(app.focus, Focus::Ports);
+    }
+
+    #[test]
+    fn open_host_from_cli() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec!["a".into(), "b".into()], tx, Rect::new(0, 0, 100, 30));
+        app.fake_conn("b");
+        app.fake_conn("me@x");
+        app.open_host("b".into());
+        assert_eq!((app.sel, app.tabs.len(), app.hosts.len()), (2, 1, 3), "listed host is selected, not duplicated");
+        app.open_host("me@x".into());
+        assert_eq!(app.hosts[1], Some("me@x".into()), "unlisted host is added under local");
+        assert_eq!((app.sel, app.tabs.len(), app.focus), (1, 2, Focus::Panes));
+    }
+
+    #[test]
+    fn connect_asks_agent_for_ports() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec![], tx, Rect::new(0, 0, 100, 30));
+        let (conn, buf) = Conn::fake();
+        app.on_connected("h".into(), Ok(conn));
+        assert_eq!(sent(&buf), [ToAgent::WatchPorts]);
     }
 
     #[test]
