@@ -29,7 +29,7 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Drag a split border to resize
 - [ ] Mouse text selection + copy to clipboard via OSC 52
 - [ ] Sidebar click on "local" / a host while a tab for it exists: focus that tab instead of opening a new one?
-- [ ] Error hints in the status bar (`Permission denied` → `ssh-add`, `Host key verification failed` → run `ssh host` once) (test: stderr line → hint mapping)
+- [x] Error hints in the status bar for agent fallbacks and plain-ssh exits (key rejected, password, host key, too many keys, unknown host, unreachable, refused) (tests: `remote::tests::error_hints`, `app::tests::ssh_failures_show_a_hint`)
 - [ ] Split `app.rs` (932 lines incl. tests, over the 500-line rule in AGENTS.md): move input handling out
 - [ ] Integration test: spawn `afar agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
 

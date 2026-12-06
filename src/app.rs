@@ -375,7 +375,9 @@ impl App {
                         }
                     }
                 }
-                self.error = Some(format!("{host}: plain ssh ({reason})"));
+                // The hint is what to do; the raw reason is the fallback when we don't recognize the error.
+                let why = remote::hint(&reason, &host).unwrap_or(reason);
+                self.error = Some(format!("{host}: plain ssh, {why}"));
             }
         }
     }
@@ -401,9 +403,13 @@ impl App {
             Event::Exited(id) => {
                 let failed = self.tabs.iter_mut().flat_map(|t| &mut t.panes).find(|p| p.id == id).and_then(|p| {
                     p.mark_exited();
-                    (p.exit_code == Some(255)).then(|| p.host.clone()).flatten()
+                    (p.exit_code == Some(255)).then(|| p.host.clone()).flatten().map(|h| (h, p.screen_text()))
                 });
-                if let Some(h) = failed {
+                // A plain ssh pane exited 255: ssh printed why in the pane, so turn that into a hint.
+                if let Some((h, text)) = failed {
+                    if let Some(why) = remote::hint(&text, &h) {
+                        self.error = Some(format!("{h}: {why}"));
+                    }
                     self.failed.insert(h);
                 }
             }
@@ -808,6 +814,17 @@ mod tests {
         app.open_host("me@x".into());
         assert_eq!(app.hosts[1], Some("me@x".into()), "unlisted host is added under local");
         assert_eq!((app.sel, app.tabs.len(), app.focus), (1, 2, Focus::Panes));
+    }
+
+    #[test]
+    fn ssh_failures_show_a_hint() {
+        // No panes: a pending pane would fall back to a real `ssh` process, and tests never spawn ssh.
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec!["web".into()], tx, Rect::new(0, 0, 100, 30));
+        app.on_connected("web".into(), Err("Permission denied (publickey).".into()));
+        assert!(app.error.as_deref().unwrap().contains("ssh-add"), "{:?}", app.error);
+        app.on_connected("web".into(), Err("weird new failure".into()));
+        assert_eq!(app.error.as_deref(), Some("web: plain ssh, weird new failure"));
     }
 
     #[test]
