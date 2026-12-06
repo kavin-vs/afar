@@ -6,7 +6,7 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -96,33 +96,92 @@ struct AgentBin {
     hash: String,
 }
 
-/// Agent binaries we can install: this executable (for remotes on our own platform),
-/// plus any `~/.afar/agents/afar-<os>-<arch>` (e.g. a cross-built linux-x86_64).
-// ponytail: no release download yet; fetch from GitHub releases once phase 5 publishes them.
+/// Agent binaries we can install, first match per platform wins:
+/// 1. this executable (for remotes on our own platform),
+/// 2. `~/.afar/agents/afar-<os>-<arch>`: ones you built yourself (`just agents`),
+/// 3. `~/.afar/cache/v<version>/afar-<os>-<arch>`: ones downloaded from the release (see `download`).
 fn agent_bins() -> Vec<AgentBin> {
-    let mut found: Vec<(String, String, PathBuf)> = vec![];
+    let mut found: Vec<AgentBin> = vec![];
     if let Ok(exe) = std::env::current_exe() {
-        found.push((std::env::consts::OS.into(), std::env::consts::ARCH.into(), exe));
+        found.extend(load_bin(std::env::consts::OS, std::env::consts::ARCH, exe));
     }
-    if let Some(dir) = std::env::home_dir().map(|h| h.join(".afar/agents")) {
+    let Some(home) = std::env::home_dir() else { return found };
+    for dir in [home.join(".afar/agents"), cache_dir(&home)] {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if let Some((os, arch)) = name.strip_prefix("afar-").and_then(|r| r.split_once('-'))
-                && !found.iter().any(|f| f.0 == os && f.1 == arch)
+                && !name.ends_with(".tmp")
+                && !found.iter().any(|f| f.os == os && f.arch == arch)
             {
-                found.push((os.into(), arch.into(), e.path()));
+                found.extend(load_bin(os, arch, e.path()));
             }
         }
     }
     found
-        .into_iter()
-        .filter_map(|(os, arch, path)| {
-            let bytes = std::fs::read(&path).ok()?;
-            let mut h = DefaultHasher::new();
-            h.write(&bytes);
-            Some(AgentBin { os, arch, path, hash: format!("{:016x}", h.finish()) })
-        })
-        .collect()
+}
+
+fn load_bin(os: &str, arch: &str, path: PathBuf) -> Option<AgentBin> {
+    let bytes = std::fs::read(&path).ok()?;
+    let mut h = DefaultHasher::new();
+    h.write(&bytes);
+    Some(AgentBin { os: os.into(), arch: arch.into(), path, hash: format!("{:016x}", h.finish()) })
+}
+
+fn cache_dir(home: &Path) -> PathBuf {
+    home.join(".afar/cache").join(concat!("v", env!("CARGO_PKG_VERSION")))
+}
+
+/// Release asset URL for this exact version, so the agent always speaks our protocol.
+fn release_url(file: &str) -> String {
+    format!("{}/releases/download/v{}/{file}", env!("CARGO_PKG_REPOSITORY"), env!("CARGO_PKG_VERSION"))
+}
+
+/// Downloads the agent for `os`-`arch` from this version's GitHub release, checks it against the release's
+/// `SHA256SUMS`, and caches it. Uses the system `curl` (macOS, Linux and Windows 10+ ship it).
+// ponytail: the checksum comes from the same release, so it catches corrupt/truncated downloads, not a
+// compromised release; add signature checks (minisign/cosign) if releases ever need that guarantee.
+fn download(os: &str, arch: &str) -> Result<AgentBin, String> {
+    let home = std::env::home_dir().ok_or("no home directory")?;
+    let name = format!("afar-{os}-{arch}");
+    let sums = curl(&release_url("SHA256SUMS"))?;
+    let bytes = curl(&release_url(&name))?;
+    verify(&bytes, &String::from_utf8_lossy(&sums), &name)?;
+    let dir = cache_dir(&home);
+    let path = dir.join(&name);
+    let tmp = dir.join(format!("{name}.tmp"));
+    std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&tmp, &bytes))
+        .and_then(|_| std::fs::rename(&tmp, &path))
+        .map_err(|e| format!("cache {}: {e}", path.display()))?;
+    load_bin(os, arch, path).ok_or_else(|| "cached agent unreadable".into())
+}
+
+fn curl(url: &str) -> Result<Vec<u8>, String> {
+    let out = Command::new("curl")
+        .args(["-fsSL", "--proto", "=https", "--retry", "2", "--connect-timeout", "15", "--max-time", "300", url])
+        .output()
+        .map_err(|e| format!("curl: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("download {url}: {}", err.trim()));
+    }
+    Ok(out.stdout)
+}
+
+/// Checks `bytes` against the `name` line of a `sha256sum`-format file.
+fn verify(bytes: &[u8], sums: &str, name: &str) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let want = sums
+        .lines()
+        .filter_map(|l| l.split_once(char::is_whitespace))
+        .find(|(_, n)| n.trim().trim_start_matches('*') == name)
+        .map(|(h, _)| h.to_ascii_lowercase())
+        .ok_or_else(|| format!("{name} not listed in SHA256SUMS"))?;
+    let got: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    if got != want {
+        return Err(format!("{name}: checksum mismatch, download rejected"));
+    }
+    Ok(())
 }
 
 fn uname_patterns(os: &str, arch: &str) -> String {
@@ -183,7 +242,7 @@ fn last_line(rx: mpsc::Receiver<String>) -> String {
 }
 
 fn try_connect(host: &str, tx: &Sender<Event>) -> Result<Conn, String> {
-    let bins = agent_bins();
+    let mut bins = agent_bins();
     for attempt in 0..2 {
         let mut child = ssh(host)
             .arg(sh(&launch_script(&bins)))
@@ -212,10 +271,13 @@ fn try_connect(host: &str, tx: &Sender<Event>) -> Result<Conn, String> {
             return Err("agent did not start after install".into());
         }
         let (os, arch) = normalize(uname);
-        let bin = bins
-            .iter()
-            .find(|b| b.os == os && b.arch == arch)
-            .ok_or_else(|| format!("no agent for {os}-{arch}; add ~/.afar/agents/afar-{os}-{arch}"))?;
+        if !bins.iter().any(|b| b.os == os && b.arch == arch) {
+            let bin = download(&os, &arch).map_err(|e| {
+                format!("no agent for {os}-{arch} ({e}); build one with `just agents` into ~/.afar/agents")
+            })?;
+            bins.push(bin);
+        }
+        let bin = bins.iter().find(|b| b.os == os && b.arch == arch).expect("found or downloaded above");
         upload(host, bin)?;
     }
     unreachable!()
@@ -293,5 +355,26 @@ mod tests {
         assert_eq!(install_dir("ff"), "$HOME/.afar/bin/ff");
         let s = launch_script(&[]);
         assert!(s.contains("AFAR_NEED"), "no binaries: script still reports the platform");
+    }
+
+    #[test]
+    fn verify_checks_the_named_line() {
+        // sha256("abc"), a published test vector
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let sums = format!("0000  afar-macos-aarch64\n{abc}  afar-linux-x86_64\n{abc} *afar-linux-aarch64\n");
+        assert_eq!(verify(b"abc", &sums, "afar-linux-x86_64"), Ok(()));
+        let upper = format!("{}  afar-linux-x86_64\n", abc.to_uppercase());
+        assert_eq!(verify(b"abc", &upper, "afar-linux-x86_64"), Ok(()), "uppercase hex");
+        assert_eq!(verify(b"abc", &sums, "afar-linux-aarch64"), Ok(()), "binary-mode '*name' lines");
+        assert!(verify(b"abd", &sums, "afar-linux-x86_64").unwrap_err().contains("mismatch"));
+        assert!(verify(b"abc", &sums, "afar-macos-aarch64").unwrap_err().contains("mismatch"));
+        assert!(verify(b"abc", &sums, "afar-linux-riscv64").unwrap_err().contains("not listed"));
+    }
+
+    #[test]
+    fn release_url_pins_this_version() {
+        let url = release_url("afar-linux-x86_64");
+        assert!(url.starts_with("https://github.com/"), "{url}");
+        assert!(url.ends_with(&format!("/releases/download/v{}/afar-linux-x86_64", env!("CARGO_PKG_VERSION"))));
     }
 }

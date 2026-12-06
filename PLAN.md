@@ -249,9 +249,10 @@ Split a file only when it grows past about 500 lines.
 
 ## 8b. Agent binaries (phase 2, as built)
 - Install path on the remote: `~/.afar/bin/<content-hash>/afar`. A rebuild changes the hash, which triggers a reinstall.
-- The client offers its own executable for remotes on the same OS and arch. Other platforms come from `~/.afar/agents/afar-<os>-<arch>`
-  (e.g. `afar-linux-x86_64`, `afar-linux-aarch64`). Build Linux ones from macOS with
-  `cargo zigbuild --release --target x86_64-unknown-linux-musl`.
+- Which binary gets uploaded, first match wins: the client's own executable (same OS and arch), then
+  `~/.afar/agents/afar-<os>-<arch>` (built locally with `just agents`), then `~/.afar/cache/v<version>/`, filled on demand
+  by downloading `afar-<os>-<arch>` from the GitHub release tagged `v<version>` with `curl` and checking it against
+  that release's `SHA256SUMS`. Pinning to the client's version keeps both sides on the same protocol.
 - The agent connection uses `BatchMode=yes` plus ControlMaster (unix). If it fails (password, unknown host key, no binary), the pane falls back to plain `ssh` in a PTY.
 
 ## 9. Cross-platform notes

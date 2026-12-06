@@ -13,6 +13,14 @@ Legend: `[ ]` open · `[x]` done.
 - [x] Fallback to plain `ssh` pane when the agent cannot run (password, unknown host key, no binary)
 - [x] Repo setup: CI (fmt/clippy/test on 3 OSes), release workflow, pre-push hook, AGENTS.md
 
+## Next: first release (v0.1.0)
+- [x] Download agents for other platforms from this version's GitHub release, verify against `SHA256SUMS`, cache in `~/.afar/cache/v<version>/` (test: `remote::tests::verify_checks_the_named_line`)
+- [ ] Merge Dependabot PR #1 (`actions/upload-artifact` 4 → 7) so the release workflow runs on current actions
+- [ ] Tag `v0.1.0`; check the release has all 5 binaries + `SHA256SUMS`, then connect a Mac to a Linux server with an empty `~/.afar` and confirm the download path works end to end
+- [ ] Publish 0.1.0 to crates.io (claims the `afar` name; enables `cargo install afar`)
+- [ ] CLI flags: `afar --version`, `afar --help`, `afar <host>` (today any unknown arg just opens the TUI)
+- [ ] Screenshot / GIF in README
+
 ## Phase 2.5: hardening what exists
 - [ ] Reconnect: `r` on a disconnected host reconnects and reopens its panes (test: `App` handles `Disconnected` → `Connected`)
 - [ ] Move `remote::send` off the UI thread (writer thread per connection) so a slow link never stalls typing
@@ -22,6 +30,7 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Mouse text selection + copy to clipboard via OSC 52
 - [ ] Sidebar click on "local" / a host while a tab for it exists: focus that tab instead of opening a new one?
 - [ ] Error hints in the status bar (`Permission denied` → `ssh-add`, `Host key verification failed` → run `ssh host` once) (test: stderr line → hint mapping)
+- [ ] Split `app.rs` (732 lines, over the 500-line rule in AGENTS.md): move input handling out
 - [ ] Integration test: spawn `afar agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
 
 ## Phase 3: remote files
@@ -41,9 +50,7 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Auto-detect new ports and offer to forward (VS Code behavior)
 
 ## Phase 5: polish and distribution
-- [ ] `clap` CLI: `afar`, `afar agent`, `afar --version`, `afar <host>` (open straight into a host)
 - [ ] Config file `~/.config/afar/config.toml`: keybindings, prefix key, sidebar width, theme
-- [ ] Download the agent for other platforms from the GitHub release (verify against `SHA256SUMS`) instead of `~/.afar/agents`
 - [ ] `install.sh` (curl | sh) and Homebrew formula
 - [ ] Persist layout (tabs, splits, hosts) and restore on start
 - [ ] Detach/reattach: agent keeps shells alive across a dropped connection (needs a background agent per host; design first)
@@ -52,4 +59,4 @@ Legend: `[ ]` open · `[x]` done.
 ## Repo / community
 - [ ] Turn on branch protection for `main`: require the CI `check` jobs and the `pr-title` job
 - [ ] `CHANGELOG.md` once the first release is tagged
-- [ ] Screenshot / GIF in README
+- [ ] `SECURITY.md` + enable GitHub private vulnerability reporting (afar uploads and runs binaries on servers)

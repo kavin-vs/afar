@@ -47,16 +47,18 @@ afar
 
 ### Servers on a different OS or CPU
 
-When the server matches your machine (say, Linux x86_64 to Linux x86_64), afar uploads itself and you're
-done. To reach Linux servers from a Mac, build the Linux agents once:
+When the server matches your machine (say, Linux x86_64 to Linux x86_64), afar uploads itself. Otherwise it
+downloads the matching agent from this version's [release](https://github.com/kavin-vs/afar/releases), checks
+its SHA-256, caches it in `~/.afar/cache/`, and uploads that. Agents are static binaries, so they run on old
+distros too.
+
+Building from source, or no internet on your machine? Build the Linux agents yourself; afar prefers them:
 
 ```bash
 brew install just zig && cargo install --locked cargo-zigbuild
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
 just agents   # → ~/.afar/agents/afar-linux-{x86_64,aarch64}
 ```
-
-They are static binaries, so they run on old distros too.
 
 ## Contributing
 
