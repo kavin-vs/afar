@@ -34,6 +34,23 @@ Legend: `[ ]` open · `[x]` done.
 - [x] Split `app.rs` (949 lines) into `app/mod.rs` (state + actions), `app/input.rs` (keys + mouse), `app/tests.rs`
 - [ ] Integration test: spawn `afar agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
 
+## Phase 2.6: editor-style layout (requested by the owner, 2026-12-07)
+
+Target: three columns, like a code editor.
+- **Left:** only the VMs from `~/.ssh/config`. Nothing else in the sidebar.
+- **Right:** a panel with tabs; **Files** is the only tab for now. It lists the focused host's files.
+- **Middle:** tabs. Clicking a file opens it as a tab here. A terminal opens as a pop-over / dock at the
+  bottom of the middle area (like the terminal panel in common editors), not as the main content.
+
+Build it step by step, one PR per step, and review each one before starting the next:
+- [x] Step 1: Left sidebar lists ssh-config hosts only ("local" removed; `ctrl+b c` still opens a local shell).
+  FILES (and PORTS under it) move to a right panel, shown while a remote pane is focused (test: `ui::tests::layout_geometry`)
+- [ ] Step 2: Click a file in the right panel → it opens as a tab in the middle (single click; tab title = file name; file icon; `×` closes)
+- [ ] Step 3: Built-in file view in the middle tab: show the file's contents with scrolling (new `proto` messages `ReadFile`/`FileData`; old ones untouched). `$EDITOR` stays available to edit
+- [ ] Step 4: Terminal dock: a terminal panel that pops over the bottom of the middle area; toggle with a key and a click; terminals run on the current host
+- [ ] Step 5: Right panel tab strip: `Files` now, `Ports` as a second tab (moves out from under FILES)
+- [ ] Step 6: Visual polish like the reference screenshot: dark palette, rounded-feel tabs with `×` and `+`, section headers, a subtle status line
+
 ## Phase 3: remote files
 - [x] `proto`: `ListDir {req, path}` → `DirEntries {req, path, entries}`; `Error {req, msg}`; `Edit {id, rows, cols, path}`
 - [x] Agent implements `ListDir` (test: `agent::tests::list_dir_sorts_dirs_first_and_resolves_path`)

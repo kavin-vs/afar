@@ -79,7 +79,7 @@ fn end_then_enter_in_one_batch_acts_on_last_row() {
     for code in [KeyCode::End, KeyCode::Down] {
         app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
-    assert_eq!(app.selected(), Some(Some("web".into())), "host list clamps too");
+    assert_eq!(app.selected(), Some("web".into()), "host list clamps too");
 }
 
 #[test]
@@ -138,10 +138,10 @@ fn open_host_from_cli() {
     app.fake_conn("b");
     app.fake_conn("me@x");
     app.open_host("b".into());
-    assert_eq!((app.sel, app.tabs.len(), app.hosts.len()), (2, 1, 3), "listed host is selected, not duplicated");
+    assert_eq!((app.sel, app.tabs.len(), app.hosts.len()), (1, 1, 2), "listed host is selected, not duplicated");
     app.open_host("me@x".into());
-    assert_eq!(app.hosts[1], Some("me@x".into()), "unlisted host is added under local");
-    assert_eq!((app.sel, app.tabs.len(), app.focus), (1, 2, Focus::Panes));
+    assert_eq!(app.hosts[0], "me@x", "unlisted host is added at the top");
+    assert_eq!((app.sel, app.tabs.len(), app.focus), (0, 2, Focus::Panes));
 }
 
 #[test]
@@ -177,19 +177,19 @@ fn plain_and_local_panes_have_no_file_tree() {
 fn filter_narrows_and_clamps_selection() {
     let (tx, _rx) = std::sync::mpsc::channel();
     let mut app = App::new(vec!["web-1".into(), "DB".into(), "web-2".into()], tx, Rect::new(0, 0, 80, 24));
-    assert_eq!(app.shown().len(), 4); // local + 3
-    app.sel = 3;
+    assert_eq!(app.shown().len(), 3, "ssh config hosts only, no local entry");
+    app.sel = 2;
     for c in "WEB".chars() {
         app.on_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::SHIFT));
     }
-    assert_eq!(app.shown(), [&Some("web-1".to_string()), &Some("web-2".to_string())]);
+    assert_eq!(app.shown(), ["web-1", "web-2"]);
     app.on_key(KeyEvent::new(KeyCode::End, KeyModifiers::NONE));
     app.layout(Rect::new(0, 0, 80, 24));
-    assert_eq!(app.selected(), Some(Some("web-2".into())));
+    assert_eq!(app.selected(), Some("web-2".into()));
     app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(app.filter.is_empty());
-    app.filter = "loc".into();
-    assert_eq!(app.shown(), [&None]);
+    app.filter = "db".into();
+    assert_eq!(app.shown(), ["DB"]);
 }
 
 fn app_with_tabs(hosts: &[&str]) -> App {
@@ -237,16 +237,16 @@ fn prefix_keys_switch_and_close_tabs() {
 #[test]
 fn host_status_follows_connection_events() {
     let mut app = app_with_tabs(&["h"]);
-    let h = Some("h".to_string());
-    assert_eq!(app.status(&Some("other".into())), HostStatus::Idle);
+    let h = "h";
+    assert_eq!(app.status("other"), HostStatus::Idle);
     app.connecting.insert("h".into());
-    assert_eq!(app.status(&h), HostStatus::Connecting);
+    assert_eq!(app.status(h), HostStatus::Connecting);
     app.connecting.clear();
-    assert_eq!(app.status(&h), HostStatus::Connected, "a live pane counts as connected");
+    assert_eq!(app.status(h), HostStatus::Connected, "a live pane counts as connected");
     app.handle(Event::RemoteExit(1, 255));
     app.handle(Event::Disconnected("h".into()));
     assert_eq!(app.tabs[0].panes[0].exit_code, Some(255));
-    assert_eq!(app.status(&h), HostStatus::Failed);
+    assert_eq!(app.status(h), HostStatus::Failed);
 }
 
 #[test]

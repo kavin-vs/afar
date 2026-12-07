@@ -52,8 +52,8 @@ impl Tab {
 }
 
 pub struct App {
-    /// Sidebar entries: `None` is the local machine.
-    pub hosts: Vec<Option<String>>,
+    /// Sidebar entries: host aliases from ssh config (plus one given on the command line).
+    pub hosts: Vec<String>,
     /// Typed while the sidebar has focus; narrows the host list.
     pub filter: String,
     /// Index into `shown()`.
@@ -87,8 +87,6 @@ pub struct App {
 
 impl App {
     pub fn new(hosts: Vec<String>, tx: Sender<Event>, area: Rect) -> Self {
-        let mut hosts: Vec<Option<String>> = hosts.into_iter().map(Some).collect();
-        hosts.insert(0, None);
         Self {
             hosts,
             filter: String::new(),
@@ -116,10 +114,10 @@ impl App {
         }
     }
 
-    /// Hosts matching the filter (case-insensitive substring). "local" counts as a name.
-    pub fn shown(&self) -> Vec<&Option<String>> {
+    /// Hosts matching the filter (case-insensitive substring).
+    pub fn shown(&self) -> Vec<&String> {
         let f = self.filter.to_lowercase();
-        self.hosts.iter().filter(|h| h.as_deref().unwrap_or("local").to_lowercase().contains(&f)).collect()
+        self.hosts.iter().filter(|h| h.to_lowercase().contains(&f)).collect()
     }
 
     /// The host whose files the sidebar shows: the focused pane's host, when it runs on the agent.
@@ -193,18 +191,21 @@ impl App {
         self.shown().len().saturating_sub(1)
     }
 
-    fn selected(&self) -> Option<Option<String>> {
+    fn selected(&self) -> Option<String> {
         self.shown().get(self.sel).map(|h| (*h).clone())
     }
 
-    pub fn status(&self, host: &Option<String>) -> HostStatus {
-        let live = self.tabs.iter().flat_map(|t| &t.panes).any(|p| &p.host == host && p.exit_code.is_none());
-        match host {
-            Some(h) if self.connecting.contains(h) => HostStatus::Connecting,
-            Some(h) if self.conns.contains_key(h) => HostStatus::Connected,
-            _ if live => HostStatus::Connected,
-            Some(h) if self.failed.contains(h) => HostStatus::Failed,
-            _ => HostStatus::Idle,
+    pub fn status(&self, host: &str) -> HostStatus {
+        let live =
+            self.tabs.iter().flat_map(|t| &t.panes).any(|p| p.host.as_deref() == Some(host) && p.exit_code.is_none());
+        if self.connecting.contains(host) {
+            HostStatus::Connecting
+        } else if self.conns.contains_key(host) || live {
+            HostStatus::Connected
+        } else if self.failed.contains(host) {
+            HostStatus::Failed
+        } else {
+            HostStatus::Idle
         }
     }
 
@@ -274,12 +275,11 @@ impl App {
 
     /// `afar <host>`: select the host in the sidebar (adding it if ssh config doesn't list it) and connect.
     pub fn open_host(&mut self, host: String) {
-        let h = Some(host.clone());
-        if !self.hosts.contains(&h) {
-            self.hosts.insert(1, h.clone()); // right under "local"
+        if !self.hosts.contains(&host) {
+            self.hosts.insert(0, host.clone());
         }
-        self.sel = self.shown().iter().position(|x| **x == h).unwrap_or(0);
-        self.open_tab(h);
+        self.sel = self.shown().iter().position(|x| **x == host).unwrap_or(0);
+        self.open_tab(Some(host));
     }
 
     fn open_tab_with(&mut self, host: Option<String>, edit: Option<String>) {

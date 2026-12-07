@@ -11,12 +11,15 @@ use ratatui::{
 use crate::app::{App, Focus, Fwd, HostStatus};
 
 const SIDEBAR_WIDTH: u16 = 28;
+const PANEL_WIDTH: u16 = 32;
 
 pub struct Areas {
     pub sidebar: Rect,
     /// The host rows inside the sidebar.
     pub hosts: Rect,
-    /// FILES section (header row + rows); zero height when no remote pane is focused.
+    /// Right-hand panel with FILES and PORTS; zero width when no remote pane is focused.
+    pub panel: Rect,
+    /// FILES section (header row + rows) inside the panel.
     pub files: Rect,
     pub file_rows: Rect,
     /// PORTS section under FILES (header row + rows); zero height when no ports are known.
@@ -31,21 +34,32 @@ pub struct Areas {
 pub fn areas(area: Rect, show_files: bool, ports: usize) -> Areas {
     let [body, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
     let [sidebar, main] = Layout::horizontal([Constraint::Length(SIDEBAR_WIDTH), Constraint::Min(1)]).areas(body);
+    let (main, panel) = if show_files {
+        let [m, p] = Layout::horizontal([Constraint::Min(1), Constraint::Length(PANEL_WIDTH)]).areas(main);
+        (m, p)
+    } else {
+        (main, Rect { x: main.right(), width: 0, ..main })
+    };
     let [tabbar, panes] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
     let inner = Block::new().borders(Borders::RIGHT).inner(sidebar);
     // Row 0: app title, row 1: "HOSTS" header, rest: host list.
-    let list = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+    let hosts = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
+    let side = Block::new().borders(Borders::LEFT).inner(panel);
     let ports_h = if show_files && ports > 0 { ports.min(6) as u16 + 1 } else { 0 };
-    let (hosts, files, ports) = if show_files {
-        let [h, f, p] =
-            Layout::vertical([Constraint::Percentage(40), Constraint::Min(0), Constraint::Length(ports_h)]).areas(list);
-        (h, f, p)
-    } else {
-        let empty = Rect { y: list.bottom(), height: 0, ..list };
-        (list, empty, empty)
-    };
+    let [files, ports] = Layout::vertical([Constraint::Min(0), Constraint::Length(ports_h)]).areas(side);
     let rows_of = |r: Rect| Rect { y: r.y + 1, height: r.height.saturating_sub(1), ..r };
-    Areas { sidebar, hosts, files, file_rows: rows_of(files), ports, port_rows: rows_of(ports), tabbar, panes, status }
+    Areas {
+        sidebar,
+        hosts,
+        panel,
+        files,
+        file_rows: rows_of(files),
+        ports,
+        port_rows: rows_of(ports),
+        tabbar,
+        panes,
+        status,
+    }
 }
 
 /// Outer rects of a tab's panes: equal splits in one direction.
@@ -65,6 +79,7 @@ pub fn tab_label(i: usize, title: &str) -> String {
 pub fn draw(f: &mut Frame, app: &App) {
     let a = areas(f.area(), app.files_host().is_some(), app.host_ports().map_or(0, |(_, p)| p.len()));
     draw_sidebar(f, app, &a);
+    draw_panel(f, app, &a);
     draw_tabbar(f, app, a.tabbar);
     draw_panes(f, app, a.panes);
     draw_status(f, app, a.status);
@@ -95,11 +110,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, a: &Areas) {
         .skip(app.offset)
         .take(a.hosts.height as usize)
         .map(|(i, h)| {
-            let mut line = Line::from(vec![
-                Span::raw(" "),
-                status_dot(app.status(h)),
-                Span::raw(h.as_deref().unwrap_or("local").to_string()),
-            ]);
+            let mut line = Line::from(vec![Span::raw(" "), status_dot(app.status(h)), Span::raw(h.as_str())]);
             if i == app.sel {
                 line =
                     line.style(if app.focus == Focus::Sidebar { Style::new().reversed() } else { Style::new().bold() });
@@ -108,13 +119,17 @@ fn draw_sidebar(f: &mut Frame, app: &App, a: &Areas) {
         })
         .collect();
     if shown.is_empty() {
-        rows.push(Line::from("  no match".dark_gray()));
+        let msg = if app.hosts.is_empty() { "  no hosts in ~/.ssh/config" } else { "  no match" };
+        rows.push(Line::from(msg.dark_gray()));
     }
     f.render_widget(Paragraph::new(rows), a.hosts);
+}
 
-    if let Some(host) = app.files_host() {
-        draw_files(f, app, host, a);
-    }
+/// Right-hand panel: the focused remote host's FILES, with its PORTS underneath.
+fn draw_panel(f: &mut Frame, app: &App, a: &Areas) {
+    let Some(host) = app.files_host() else { return };
+    f.render_widget(Block::new().borders(Borders::LEFT), a.panel);
+    draw_files(f, app, host, a);
     if let Some((host, ports)) = app.host_ports() {
         draw_ports(f, app, host, ports, a);
     }
@@ -308,18 +323,28 @@ mod tests {
         assert_eq!(pane_inner(Rect::new(0, 0, 10, 5)), Rect::new(1, 1, 8, 3));
         assert_eq!(tab_label(0, "web"), " 1:web ");
 
+        assert_eq!(a.panel.width, 0, "no right panel without a remote pane");
+
+        // A remote pane is focused: FILES sits in a right panel, the sidebar keeps only hosts.
         let f = areas(Rect::new(0, 0, 80, 24), true, 0);
-        assert_eq!(f.hosts.y, 2);
-        assert_eq!(f.files.y, f.hosts.bottom(), "files sit right under hosts");
+        assert_eq!(f.hosts, a.hosts, "the sidebar is the same with or without files");
+        assert_eq!(f.panel, Rect::new(80 - PANEL_WIDTH, 0, PANEL_WIDTH, 23));
+        assert_eq!(f.tabbar.right(), f.panel.x, "tabs and panes stop at the panel");
+        assert_eq!(f.panes.right(), f.panel.x);
+        assert_eq!(
+            f.files,
+            Rect::new(f.panel.x + 1, 0, PANEL_WIDTH - 1, 23),
+            "files fill the panel, right of its border"
+        );
         assert_eq!(f.file_rows, Rect { y: f.files.y + 1, height: f.files.height - 1, ..f.files });
-        assert_eq!(f.file_rows.bottom(), 23);
-        assert_eq!(a.file_rows.height, 0, "no files section without a remote pane");
-        assert_eq!(a.ports.height, 0, "ports need the files section's host");
+        assert_eq!(a.file_rows.area(), 0, "no files section without a remote pane");
+        assert_eq!(a.port_rows.area(), 0, "no ports section without a remote pane");
 
         let p = areas(Rect::new(0, 0, 80, 24), true, 3);
         assert_eq!(p.ports.height, 4, "header + 3 rows");
         assert_eq!(p.ports.bottom(), 23);
         assert_eq!(p.files.bottom(), p.ports.y);
+        assert_eq!(p.ports.x, p.files.x, "ports sit under files in the panel");
         assert_eq!(areas(Rect::new(0, 0, 80, 40), true, 50).port_rows.height, 6, "capped, then scrolls");
     }
 
@@ -364,8 +389,15 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
         term.draw(|f| draw(f, &app)).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        for want in ["afar", "local", "web", "no open terminals", "ctrl+b prefix"] {
+        for want in ["afar", "web", "no open terminals", "ctrl+b prefix"] {
             assert!(text.contains(want), "missing {want:?}");
         }
+        assert!(!text.contains("○ local"), "the sidebar lists ssh config hosts only");
+
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let app = App::new(vec![], tx, Rect::new(0, 0, 80, 24));
+        term.draw(|f| draw(f, &app)).unwrap();
+        let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+        assert!(text.contains("no hosts in ~/.ssh/config"));
     }
 }

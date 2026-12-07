@@ -56,7 +56,7 @@ impl App {
                 KeyCode::Enter => {
                     if let Some(h) = self.selected() {
                         self.filter.clear();
-                        self.open_tab(h);
+                        self.open_tab(Some(h));
                     }
                 }
                 KeyCode::Esc if !self.filter.is_empty() => self.filter.clear(),
@@ -151,7 +151,7 @@ impl App {
                     self.sel = i;
                     if let Some(h) = self.selected() {
                         self.filter.clear();
-                        self.open_tab(h);
+                        self.open_tab(Some(h));
                     }
                 } else if a.file_rows.contains(at) {
                     self.on_files_click(at.y, a.file_rows);
