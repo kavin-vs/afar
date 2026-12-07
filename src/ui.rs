@@ -26,12 +26,18 @@ pub struct Areas {
     pub ports: Rect,
     pub port_rows: Rect,
     pub tabbar: Rect,
+    /// Button at the right end of the tab bar that shows/hides the terminal dock.
+    pub dock_btn: Rect,
     pub panes: Rect,
+    /// Terminal dock across the bottom of the middle area; zero height when hidden.
+    pub dock: Rect,
     pub status: Rect,
 }
 
-/// `ports` = number of ports to list (the section shows at most 6 rows and scrolls).
-pub fn areas(area: Rect, show_files: bool, ports: usize) -> Areas {
+pub const DOCK_LABEL: &str = " >_ terminal ";
+
+/// `ports` = number of ports to list (the section shows at most 6 rows and scrolls). `dock` = terminal dock shown.
+pub fn areas(area: Rect, show_files: bool, ports: usize, dock: bool) -> Areas {
     let [body, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
     let [sidebar, main] = Layout::horizontal([Constraint::Length(SIDEBAR_WIDTH), Constraint::Min(1)]).areas(body);
     let (main, panel) = if show_files {
@@ -40,7 +46,15 @@ pub fn areas(area: Rect, show_files: bool, ports: usize) -> Areas {
     } else {
         (main, Rect { x: main.right(), width: 0, ..main })
     };
-    let [tabbar, panes] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
+    let [tabbar, work] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(main);
+    let (panes, dock) = if dock {
+        let [p, d] = Layout::vertical([Constraint::Min(3), Constraint::Percentage(40)]).areas(work);
+        (p, d)
+    } else {
+        (work, Rect { y: work.bottom(), height: 0, ..work })
+    };
+    let w = (DOCK_LABEL.len() as u16).min(tabbar.width);
+    let dock_btn = Rect { x: tabbar.right() - w, width: w, ..tabbar };
     let inner = Block::new().borders(Borders::RIGHT).inner(sidebar);
     // Row 0: app title, row 1: "HOSTS" header, rest: host list.
     let hosts = Rect { y: inner.y + 2, height: inner.height.saturating_sub(2), ..inner };
@@ -57,7 +71,9 @@ pub fn areas(area: Rect, show_files: bool, ports: usize) -> Areas {
         ports,
         port_rows: rows_of(ports),
         tabbar,
+        dock_btn,
         panes,
+        dock,
         status,
     }
 }
@@ -79,11 +95,16 @@ pub fn tab_label(i: usize, tab: &Tab) -> String {
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
-    let a = areas(f.area(), app.files_host().is_some(), app.host_ports().map_or(0, |(_, p)| p.len()));
+    let ports = app.host_ports().map_or(0, |(_, p)| p.len());
+    let a = areas(f.area(), app.files_host().is_some(), ports, app.dock_open);
     draw_sidebar(f, app, &a);
     draw_panel(f, app, &a);
-    draw_tabbar(f, app, a.tabbar);
+    draw_tabbar(f, app, &a);
     draw_panes(f, app, a.panes);
+    if let Some(p) = app.dock_pane() {
+        let title = format!("terminal · {}", p.host.as_deref().unwrap_or("local"));
+        draw_pane(f, p, a.dock, &title, app.focus == Focus::Dock);
+    }
     draw_status(f, app, a.status);
 }
 
@@ -194,7 +215,7 @@ fn draw_files(f: &mut Frame, app: &App, host: &str, a: &Areas) {
     f.render_widget(Paragraph::new(rows), a.file_rows);
 }
 
-fn draw_tabbar(f: &mut Frame, app: &App, area: Rect) {
+fn draw_tabbar(f: &mut Frame, app: &App, a: &Areas) {
     let spans: Vec<Span> = app
         .tabs
         .iter()
@@ -204,7 +225,9 @@ fn draw_tabbar(f: &mut Frame, app: &App, area: Rect) {
             if i == app.tab { label.black().on_cyan() } else { label.into() }
         })
         .collect();
-    f.render_widget(Paragraph::new(Line::from(spans)), area);
+    f.render_widget(Paragraph::new(Line::from(spans)), a.tabbar);
+    let btn = if app.dock_open { DOCK_LABEL.black().on_cyan() } else { DOCK_LABEL.dark_gray() };
+    f.render_widget(Paragraph::new(btn), a.dock_btn);
 }
 
 fn draw_panes(f: &mut Frame, app: &App, area: Rect) {
@@ -220,25 +243,28 @@ fn draw_panes(f: &mut Frame, app: &App, area: Rect) {
         return;
     };
     for (i, (pane, rect)) in tab.panes.iter().zip(pane_rects(area, tab.panes.len(), tab.stacked)).enumerate() {
-        let focused = i == tab.focus && app.focus == Focus::Panes;
-        let border = if focused { Style::new().cyan() } else { Style::new().dark_gray() };
-        let block = Block::bordered().title(format!(" {} ", pane.long_title())).border_style(border);
-        let inner = block.inner(rect);
-        f.render_widget(block, rect);
-        if let Some(view) = &pane.view {
-            draw_view(f, view, inner);
-            continue;
-        }
-        render_screen(f, inner, pane.parser.lock().unwrap().screen(), focused && pane.exit_code.is_none());
-        if let Some(code) = pane.exit_code {
-            let msg = if code == 255 && pane.host.is_some() {
-                " ssh failed (exit 255) · enter: retry · ctrl+b x: close ".to_string()
-            } else {
-                format!(" exited ({code}) · enter: restart · ctrl+b x: close ")
-            };
-            let bar = Rect { y: inner.bottom().saturating_sub(1), height: 1.min(inner.height), ..inner };
-            f.render_widget(Paragraph::new(msg).style(Style::new().white().on_red()), bar);
-        }
+        draw_pane(f, pane, rect, &pane.long_title(), i == tab.focus && app.focus == Focus::Panes);
+    }
+}
+
+/// One pane in a bordered box: a terminal screen, or a file view.
+fn draw_pane(f: &mut Frame, pane: &crate::pane::Pane, rect: Rect, title: &str, focused: bool) {
+    let border = if focused { Style::new().cyan() } else { Style::new().dark_gray() };
+    let block = Block::bordered().title(format!(" {title} ")).border_style(border);
+    let inner = block.inner(rect);
+    f.render_widget(block, rect);
+    if let Some(view) = &pane.view {
+        return draw_view(f, view, inner);
+    }
+    render_screen(f, inner, pane.parser.lock().unwrap().screen(), focused && pane.exit_code.is_none());
+    if let Some(code) = pane.exit_code {
+        let msg = if code == 255 && pane.host.is_some() {
+            " ssh failed (exit 255) · enter: retry · ctrl+b x: close ".to_string()
+        } else {
+            format!(" exited ({code}) · enter: restart · ctrl+b x: close ")
+        };
+        let bar = Rect { y: inner.bottom().saturating_sub(1), height: 1.min(inner.height), ..inner };
+        f.render_widget(Paragraph::new(msg).style(Style::new().white().on_red()), bar);
     }
 }
 
@@ -263,9 +289,11 @@ fn draw_view(f: &mut Frame, view: &crate::files::View, area: Rect) {
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let hint = if app.prefix {
-        " PREFIX  c local · % split │ · \" split ─ · x close · n/p tab · o pane · h hosts · f files · q quit"
+        " PREFIX  c local · t terminal · % split │ · \" split ─ · x close · n/p tab · o pane · h hosts · f files · q quit"
     } else if app.focus == Focus::Sidebar {
         " type to filter · ↑↓ select · enter connect · esc clear/back · ctrl+b prefix"
+    } else if app.focus == Focus::Dock {
+        " terminal · ctrl+b t hide · ctrl+b o back to tabs · ctrl+b x close"
     } else if app.focus == Focus::Panes && app.viewing() {
         " ↑↓ PgUp PgDn scroll · e edit in $EDITOR · r reload · ctrl+b x close · ctrl+b f files"
     } else if app.focus == Focus::Ports {
@@ -336,7 +364,7 @@ mod tests {
 
     #[test]
     fn layout_geometry() {
-        let a = areas(Rect::new(0, 0, 80, 24), false, 3);
+        let a = areas(Rect::new(0, 0, 80, 24), false, 3, false);
         assert_eq!(a.sidebar, Rect::new(0, 0, SIDEBAR_WIDTH, 23));
         assert_eq!(a.hosts, Rect::new(0, 2, SIDEBAR_WIDTH - 1, 21));
         assert_eq!(a.tabbar, Rect::new(SIDEBAR_WIDTH, 0, 80 - SIDEBAR_WIDTH, 1));
@@ -352,7 +380,7 @@ mod tests {
         assert_eq!(a.panel.width, 0, "no right panel without a remote pane");
 
         // A remote pane is focused: FILES sits in a right panel, the sidebar keeps only hosts.
-        let f = areas(Rect::new(0, 0, 80, 24), true, 0);
+        let f = areas(Rect::new(0, 0, 80, 24), true, 0, false);
         assert_eq!(f.hosts, a.hosts, "the sidebar is the same with or without files");
         assert_eq!(f.panel, Rect::new(80 - PANEL_WIDTH, 0, PANEL_WIDTH, 23));
         assert_eq!(f.tabbar.right(), f.panel.x, "tabs and panes stop at the panel");
@@ -366,12 +394,20 @@ mod tests {
         assert_eq!(a.file_rows.area(), 0, "no files section without a remote pane");
         assert_eq!(a.port_rows.area(), 0, "no ports section without a remote pane");
 
-        let p = areas(Rect::new(0, 0, 80, 24), true, 3);
+        let p = areas(Rect::new(0, 0, 80, 24), true, 3, false);
         assert_eq!(p.ports.height, 4, "header + 3 rows");
         assert_eq!(p.ports.bottom(), 23);
         assert_eq!(p.files.bottom(), p.ports.y);
         assert_eq!(p.ports.x, p.files.x, "ports sit under files in the panel");
-        assert_eq!(areas(Rect::new(0, 0, 80, 40), true, 50).port_rows.height, 6, "capped, then scrolls");
+        assert_eq!(areas(Rect::new(0, 0, 80, 40), true, 50, false).port_rows.height, 6, "capped, then scrolls");
+
+        // The dock takes the bottom of the middle area, under the tabs and left of the files panel.
+        let d = areas(Rect::new(0, 0, 80, 24), true, 0, true);
+        assert_eq!(a.dock.height, 0, "no dock unless open");
+        assert_eq!((d.panes.bottom(), d.dock.bottom()), (d.dock.y, d.status.y));
+        assert_eq!((d.dock.x, d.dock.right()), (d.panes.x, d.panel.x));
+        assert!(d.dock.height >= 8 && d.panes.height >= 3, "{d:?}", d = d.dock);
+        assert_eq!((d.dock_btn.right(), d.dock_btn.width), (d.tabbar.right(), DOCK_LABEL.len() as u16));
     }
 
     #[test]
@@ -425,6 +461,29 @@ mod tests {
         term.draw(|f| draw(f, &app)).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("no hosts in ~/.ssh/config"));
+    }
+
+    #[test]
+    fn draws_terminal_dock() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut app = App::new(vec!["web".into()], tx, Rect::new(0, 0, 80, 24));
+        app.fake_conn("web");
+        app.open_tab(Some("web".into()));
+        let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let text = |term: &Terminal<TestBackend>| -> String {
+            term.backend().buffer().content().iter().map(|c| c.symbol()).collect()
+        };
+        app.layout(Rect::new(0, 0, 80, 24));
+        term.draw(|f| draw(f, &app)).unwrap();
+        assert!(text(&term).contains(DOCK_LABEL) && !text(&term).contains("terminal · web"));
+        use crossterm::event::{Event as Ct, KeyCode, KeyEvent, KeyModifiers};
+        app.handle(crate::Event::Input(Ct::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL))));
+        app.handle(crate::Event::Input(Ct::Key(KeyEvent::from(KeyCode::Char('t')))));
+        app.layout(Rect::new(0, 0, 80, 24));
+        term.draw(|f| draw(f, &app)).unwrap();
+        for want in ["terminal · web", "ctrl+b t hide"] {
+            assert!(text(&term).contains(want), "missing {want:?}");
+        }
     }
 
     #[test]

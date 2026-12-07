@@ -20,6 +20,8 @@ pub enum Focus {
     Files,
     Ports,
     Panes,
+    /// The terminal dock under the tabs.
+    Dock,
 }
 
 /// State of one forwarded port.
@@ -61,6 +63,9 @@ pub struct App {
     pub offset: usize,
     pub tabs: Vec<Tab>,
     pub tab: usize,
+    /// Dock terminals, one per host (`None` = this machine); the dock shows the current tab's host.
+    pub dock: HashMap<Option<String>, Pane>,
+    pub dock_open: bool,
     pub focus: Focus,
     pub prefix: bool,
     pub quit: bool,
@@ -94,6 +99,8 @@ impl App {
             offset: 0,
             tabs: vec![],
             tab: 0,
+            dock: HashMap::new(),
+            dock_open: false,
             focus: Focus::Sidebar,
             prefix: false,
             quit: false,
@@ -135,7 +142,51 @@ impl App {
 
     pub fn areas(&self) -> Areas {
         let n = self.host_ports().map_or(0, |(_, p)| p.len());
-        areas(self.area, self.files_host().is_some(), n)
+        areas(self.area, self.files_host().is_some(), n, self.dock_open)
+    }
+
+    /// Host of the focused tab's pane; `None` = this machine (also when no tab is open).
+    pub fn current_host(&self) -> Option<String> {
+        self.tabs.get(self.tab).and_then(|t| t.panes[t.focus].host.clone())
+    }
+
+    /// The dock terminal on screen, if the dock is open.
+    pub fn dock_pane(&self) -> Option<&Pane> {
+        self.dock.get(&self.current_host()).filter(|_| self.dock_open)
+    }
+
+    /// Shows the dock (starting a terminal on the current host if it has none) or hides it.
+    fn set_dock(&mut self, open: bool) {
+        self.dock_open = open;
+        if open {
+            self.ensure_dock();
+            self.focus = Focus::Dock;
+        } else if self.focus == Focus::Dock {
+            self.focus = if self.tabs.is_empty() { Focus::Sidebar } else { Focus::Panes };
+        }
+    }
+
+    /// `ctrl+b t`: show and focus the dock; when it already has focus, hide it.
+    fn toggle_dock(&mut self) {
+        if self.dock_open && self.focus != Focus::Dock {
+            self.focus = Focus::Dock;
+        } else {
+            self.set_dock(!self.dock_open);
+        }
+    }
+
+    fn ensure_dock(&mut self) {
+        let host = self.current_host();
+        if self.dock.contains_key(&host) {
+            return;
+        }
+        match self.spawn(host.clone(), None) {
+            Some(p) => {
+                self.dock.insert(host, p);
+            }
+            // Spawn failed (the error is in the status bar): close rather than retry on every redraw.
+            None => self.set_dock(false),
+        }
     }
 
     /// Ports of the host whose files are shown, if it reported any.
@@ -227,6 +278,15 @@ impl App {
             Some(h) => self.trees.get_mut(&h).unwrap().clamp(a.file_rows.height as usize),
             None if self.focus == Focus::Files => self.focus = Focus::Panes,
             None => {}
+        }
+        if self.dock_open {
+            self.ensure_dock(); // the tab may have moved to another host
+            let inner = pane_inner(a.dock);
+            for p in self.dock.values_mut() {
+                p.resize(inner.height.max(1), inner.width.max(1));
+            }
+        } else if self.focus == Focus::Dock {
+            self.focus = Focus::Panes;
         }
         let n = self.host_ports().map_or(0, |(_, p)| p.len());
         if n == 0 && self.focus == Focus::Ports {
@@ -355,6 +415,10 @@ impl App {
     }
 
     fn close_pane(&mut self) {
+        if self.focus == Focus::Dock {
+            self.dock.remove(&self.current_host());
+            return self.set_dock(false);
+        }
         if let Some(id) = self.tabs.get(self.tab).map(|t| t.panes[t.focus].id) {
             self.remove_pane(id);
         }
@@ -395,7 +459,7 @@ impl App {
     }
 
     fn pane_mut(&mut self, id: usize) -> Option<&mut Pane> {
-        self.tabs.iter_mut().flat_map(|t| &mut t.panes).find(|p| p.id == id)
+        self.tabs.iter_mut().flat_map(|t| &mut t.panes).chain(self.dock.values_mut()).find(|p| p.id == id)
     }
 
     fn on_connected(&mut self, host: String, res: Result<Conn, String>) {
@@ -404,6 +468,7 @@ impl App {
             .tabs
             .iter_mut()
             .flat_map(|t| &mut t.panes)
+            .chain(self.dock.values_mut())
             .filter(|p| p.host.as_ref() == Some(&host) && p.is_pending());
         match res {
             Ok(conn) => {
@@ -433,6 +498,10 @@ impl App {
     }
 
     fn focused_pane(&mut self) -> Option<&mut Pane> {
+        if self.focus == Focus::Dock {
+            let host = self.current_host();
+            return self.dock.get_mut(&host);
+        }
         let tab = self.tabs.get_mut(self.tab)?;
         tab.panes.get_mut(tab.focus)
     }
@@ -451,7 +520,7 @@ impl App {
         match ev {
             Event::Output => {}
             Event::Exited(id) => {
-                let failed = self.tabs.iter_mut().flat_map(|t| &mut t.panes).find(|p| p.id == id).and_then(|p| {
+                let failed = self.pane_mut(id).and_then(|p| {
                     p.mark_exited();
                     (p.exit_code == Some(255)).then(|| p.host.clone()).flatten().map(|h| (h, p.screen_text()))
                 });
@@ -513,7 +582,7 @@ impl App {
                 // The ControlMaster (and with it every forward) goes away with the connection.
                 self.forwards.retain(|(h, _), _| h != &host);
                 self.failed.insert(host.clone());
-                for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+                for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes).chain(self.dock.values_mut()) {
                     if p.host.as_ref() == Some(&host) && p.is_remote() && p.exit_code.is_none() {
                         p.feed(b"\r\n[connection lost]\r\n");
                         p.exit_code = Some(255);

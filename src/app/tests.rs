@@ -326,3 +326,58 @@ fn file_click_opens_a_tab_once_and_x_closes_it() {
     app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(x, app.areas().tabbar.y));
     assert_eq!((app.tabs.len(), app.tab), (1, 0), "× closes the tab");
 }
+
+#[test]
+fn terminal_dock_follows_the_current_host() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(vec!["a".into(), "b".into()], tx, Rect::new(0, 0, 100, 30));
+    let (buf_a, buf_b) = (app.fake_conn("a"), app.fake_conn("b"));
+    app.open_tab(Some("a".into()));
+    app.open_tab(Some("b".into()));
+    app.tab = 0;
+    app.layout(app.area);
+    sent(&buf_a);
+    sent(&buf_b);
+
+    prefixed(&mut app, KeyCode::Char('t'));
+    app.layout(app.area);
+    assert_eq!((app.dock_open, app.focus), (true, Focus::Dock));
+    let dock_a = app.dock_pane().unwrap().id;
+    assert!(matches!(sent(&buf_a)[..], [ToAgent::Open { id, .. }, ..] if id == dock_a), "dock shell on host a");
+    key(&mut app, KeyCode::Char('z'));
+    assert!(sent(&buf_a).contains(&ToAgent::Input { id: dock_a, data: b"z".to_vec() }), "keys go to the dock");
+
+    // Another tab on another host: the dock shows a terminal there; a's dock shell is kept.
+    prefixed(&mut app, KeyCode::Char('n'));
+    app.layout(app.area);
+    let dock_b = app.dock_pane().unwrap().id;
+    assert_ne!(dock_b, dock_a);
+    assert!(sent(&buf_b).iter().any(|m| matches!(m, ToAgent::Open { id, .. } if *id == dock_b)));
+    assert_eq!(app.dock.len(), 2);
+
+    // ctrl+b t: focus the dock when it is open but not focused, hide it when it is.
+    app.focus = Focus::Panes;
+    prefixed(&mut app, KeyCode::Char('t'));
+    assert_eq!(app.focus, Focus::Dock);
+    prefixed(&mut app, KeyCode::Char('t'));
+    assert_eq!((app.dock_open, app.focus), (false, Focus::Panes));
+    assert!(app.dock_pane().is_none() && app.dock.len() == 2, "hiding keeps the shells");
+
+    // The tab bar button shows it again; a click inside focuses it; an exit is routed to the dock pane.
+    let btn = app.areas().dock_btn;
+    app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(btn.x + 1, btn.y));
+    app.layout(app.area);
+    assert_eq!((app.dock_open, app.focus), (true, Focus::Dock));
+    app.focus = Focus::Panes;
+    let d = app.areas().dock;
+    app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(d.x + 2, d.y + 2));
+    assert_eq!(app.focus, Focus::Dock);
+    app.handle(Event::RemoteExit(dock_b, 0));
+    assert_eq!(app.dock_pane().unwrap().exit_code, Some(0));
+    key(&mut app, KeyCode::Enter);
+    assert_ne!(app.dock_pane().unwrap().id, dock_b, "enter restarts an exited dock shell");
+
+    // ctrl+b x closes the dock shell and hides the dock.
+    prefixed(&mut app, KeyCode::Char('x'));
+    assert_eq!((app.dock_open, app.focus, app.dock.len(), app.tabs.len()), (false, Focus::Panes, 1, 2));
+}

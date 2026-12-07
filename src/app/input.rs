@@ -37,6 +37,7 @@ impl App {
                     }
                 }
                 KeyCode::Char('h') | KeyCode::Char('s') => self.focus = Focus::Sidebar,
+                KeyCode::Char('t') => self.toggle_dock(),
                 KeyCode::Char('f') if self.files_host().is_some() => self.focus = Focus::Files,
                 KeyCode::Char('P') if self.host_ports().is_some() => self.focus = Focus::Ports,
                 _ => {}
@@ -85,6 +86,15 @@ impl App {
                     }
                     KeyCode::Esc => self.focus = Focus::Panes,
                     _ => {}
+                }
+            }
+            Focus::Dock => {
+                let Some(p) = self.focused_pane() else { return };
+                if p.exit_code.is_none() {
+                    p.send_key(key);
+                } else if key.code == KeyCode::Enter {
+                    self.dock.remove(&self.current_host());
+                    self.ensure_dock();
                 }
             }
             Focus::Panes => {
@@ -195,6 +205,10 @@ impl App {
                     }
                 } else if a.sidebar.contains(at) {
                     self.focus = Focus::Sidebar;
+                } else if a.dock_btn.contains(at) {
+                    self.set_dock(!self.dock_open);
+                } else if a.dock.contains(at) {
+                    self.focus = Focus::Dock;
                 } else if a.tabbar.contains(at) {
                     let mut x = a.tabbar.x;
                     for (i, t) in self.tabs.iter().enumerate() {

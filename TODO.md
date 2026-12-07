@@ -47,7 +47,7 @@ Build it step by step, one PR per step, and review each one before starting the 
   FILES (and PORTS under it) move to a right panel, shown while a remote pane is focused (test: `ui::tests::layout_geometry`)
 - [x] Step 2: Click a file in the right panel → it opens as a tab in the middle (single click; tab title = file name; file icon `≡`; `×` closes; an already-open file switches to its tab) (test: `app::tests::file_click_opens_a_tab_once_and_x_closes_it`)
 - [x] Step 3: Built-in read-only file view in the middle tab: line numbers, ↑↓/PgUp/PgDn/wheel scroll, `e` edits in `$EDITOR` in a new tab (its clean exit reloads the view), `r` reloads. New `proto` messages `ReadFile` → `FileData`/`FileError`; binary and >1 MiB files are refused with a hint (tests: `files::tests::view_scrolls_within_the_file`, `agent::tests::read_file_refuses_binary_and_missing`, `ui::tests::draws_file_view_with_line_numbers`, `app::tests::file_tree_browse_and_edit`)
-- [ ] Step 4: Terminal dock: a terminal panel that pops over the bottom of the middle area; toggle with a key and a click; terminals run on the current host
+- [x] Step 4: Terminal dock across the bottom 40% of the middle area (a split, so nothing is hidden). `ctrl+b t` or the ` >_ terminal ` tab-bar button shows it; `ctrl+b t` again focuses, then hides it; `ctrl+b x` closes its shell. One dock shell per host, following the current tab (tests: `app::tests::terminal_dock_follows_the_current_host`, `ui::tests::draws_terminal_dock`, `ui::tests::layout_geometry`)
 - [ ] Step 5: Right panel tab strip: `Files` now, `Ports` as a second tab (moves out from under FILES)
 - [ ] Step 6: Visual polish like the reference screenshot: dark palette, rounded-feel tabs with `×` and `+`, section headers, a subtle status line
 
