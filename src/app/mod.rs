@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{Event as CtEvent, KeyEventKind};
 use ratatui::layout::{Position, Rect};
@@ -37,6 +38,9 @@ pub enum HostStatus {
     Failed,
 }
 
+/// A connection that dies sooner than this is not reconnected automatically.
+const MIN_LIFETIME: Duration = Duration::from_secs(10);
+
 pub struct Tab {
     pub panes: Vec<Pane>,
     pub focus: usize,
@@ -69,6 +73,11 @@ pub struct App {
     /// Live agent connections, one per host.
     conns: HashMap<String, Conn>,
     connecting: HashSet<String>,
+    /// Hosts whose lost panes wait on the current connect attempt (a failure must not fall back to plain ssh).
+    reconnecting: HashSet<String>,
+    connected_at: HashMap<String, Instant>,
+    /// `remote::connect`; tests swap in a no-op so they never spawn ssh.
+    connect: fn(String, Sender<Event>),
     /// Remote file tree per host; kept while the connection lives.
     pub trees: HashMap<String, Tree>,
     next_req: usize,
@@ -103,6 +112,9 @@ impl App {
             failed: HashSet::new(),
             conns: HashMap::new(),
             connecting: HashSet::new(),
+            reconnecting: HashSet::new(),
+            connected_at: HashMap::new(),
+            connect: if cfg!(test) { |_, _| {} } else { remote::connect },
             trees: HashMap::new(),
             next_req: 0,
             ports: HashMap::new(),
@@ -252,7 +264,7 @@ impl App {
             if let Some(conn) = self.conns.get(&h) {
                 pane.attach(conn.stdin.clone());
             } else if self.connecting.insert(h.clone()) {
-                remote::connect(h, self.tx.clone());
+                (self.connect)(h, self.tx.clone());
             }
             return Some(pane);
         }
@@ -344,12 +356,33 @@ impl App {
         }
     }
 
+    /// Reattach every lost pane of `host` in place, through a new connection (or one that came up meanwhile).
+    fn reconnect(&mut self, host: &str) {
+        let conn = self.conns.get(host).map(|c| c.stdin.clone());
+        let mut any = false;
+        for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes).filter(|p| p.lost && p.host.as_deref() == Some(host)) {
+            p.reset_pending();
+            if let Some(stdin) = &conn {
+                p.attach(stdin.clone());
+            }
+            any = true;
+        }
+        if any && conn.is_none() {
+            self.failed.remove(host);
+            self.reconnecting.insert(host.to_string());
+            if self.connecting.insert(host.to_string()) {
+                (self.connect)(host.to_string(), self.tx.clone());
+            }
+        }
+    }
+
     fn pane_mut(&mut self, id: usize) -> Option<&mut Pane> {
         self.tabs.iter_mut().flat_map(|t| &mut t.panes).find(|p| p.id == id)
     }
 
     fn on_connected(&mut self, host: String, res: Result<Conn, String>) {
         self.connecting.remove(&host);
+        let reconnecting = self.reconnecting.remove(&host);
         let pending = self
             .tabs
             .iter_mut()
@@ -361,7 +394,20 @@ impl App {
                     p.attach(conn.stdin.clone());
                 }
                 remote::send(&conn.stdin, &ToAgent::WatchPorts);
+                self.connected_at.insert(host.clone(), Instant::now());
                 self.conns.insert(host, conn);
+            }
+            // The host worked before, so this is most likely the network: keep the panes and let the user retry,
+            // rather than turning them into plain ssh.
+            Err(reason) if reconnecting => {
+                let why = remote::hint(&reason, &host).unwrap_or(reason);
+                for p in pending {
+                    p.feed(format!("[reconnect failed: {why}]\r\n").as_bytes());
+                    p.exit_code = Some(255);
+                    p.lost = true;
+                }
+                self.failed.insert(host.clone());
+                self.error = Some(format!("{host}: reconnect failed, {why}"));
             }
             // No agent: run plain `ssh host` in a local PTY instead. It can show prompts and errors to the user.
             Err(reason) => {
@@ -454,7 +500,13 @@ impl App {
                     if p.host.as_ref() == Some(&host) && p.is_remote() && p.exit_code.is_none() {
                         p.feed(b"\r\n[connection lost]\r\n");
                         p.exit_code = Some(255);
+                        p.lost = true;
                     }
+                }
+                // VS Code behavior: try once on our own. Not when the connection died young: that is a crash
+                // loop, not a dropped link, and retrying would spin.
+                if self.connected_at.remove(&host).is_none_or(|t| t.elapsed() >= MIN_LIFETIME) {
+                    self.reconnect(&host);
                 }
             }
             Event::Input(CtEvent::Key(key)) if key.kind != KeyEventKind::Release => self.on_key(key),

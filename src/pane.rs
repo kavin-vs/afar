@@ -29,6 +29,8 @@ pub struct Pane {
     pub parser: Arc<Mutex<vt100::Parser>>,
     /// Set once the process ends (255 = ssh/connection failure).
     pub exit_code: Option<u32>,
+    /// Its agent connection dropped (or a reconnect failed): enter/`r` reconnects the host.
+    pub lost: bool,
     backend: Backend,
 }
 
@@ -85,6 +87,7 @@ impl Pane {
             edit: None,
             parser,
             exit_code: None,
+            lost: false,
             backend: Backend::Local { master: pair.master, writer, child },
         })
     }
@@ -92,7 +95,16 @@ impl Pane {
     pub fn pending(id: usize, host: String, rows: u16, cols: u16) -> Self {
         let parser = new_parser(rows, cols);
         parser.lock().unwrap().process(format!("connecting to {host}…\r\n").as_bytes());
-        Self { id, host: Some(host), edit: None, parser, exit_code: None, backend: Backend::Pending }
+        Self { id, host: Some(host), edit: None, parser, exit_code: None, lost: false, backend: Backend::Pending }
+    }
+
+    /// A lost pane waits for a new connection, keeping its screen; `attach` then opens a fresh shell
+    /// (or the editor again) under the same id.
+    pub fn reset_pending(&mut self) {
+        self.feed("\r\n[reconnecting…]\r\n".as_bytes());
+        self.backend = Backend::Pending;
+        self.exit_code = None;
+        self.lost = false;
     }
 
     pub fn is_pending(&self) -> bool {

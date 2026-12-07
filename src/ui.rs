@@ -210,7 +210,9 @@ fn draw_panes(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(block, rect);
         render_screen(f, inner, pane.parser.lock().unwrap().screen(), focused && pane.exit_code.is_none());
         if let Some(code) = pane.exit_code {
-            let msg = if code == 255 && pane.host.is_some() {
+            let msg = if pane.lost {
+                " connection lost · enter/r: reconnect · ctrl+b x: close ".to_string()
+            } else if code == 255 && pane.host.is_some() {
                 " ssh failed (exit 255) · enter: retry · ctrl+b x: close ".to_string()
             } else {
                 format!(" exited ({code}) · enter: restart · ctrl+b x: close ")
