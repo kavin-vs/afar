@@ -8,7 +8,7 @@ use ratatui::{
     widgets::{Block, Borders, Paragraph},
 };
 
-use crate::app::{App, Focus, Fwd, HostStatus};
+use crate::app::{App, Focus, Fwd, HostStatus, Tab};
 
 const SIDEBAR_WIDTH: u16 = 28;
 const PANEL_WIDTH: u16 = 32;
@@ -72,8 +72,10 @@ pub fn pane_inner(rect: Rect) -> Rect {
     Block::bordered().inner(rect)
 }
 
-pub fn tab_label(i: usize, title: &str) -> String {
-    format!(" {}:{} ", i + 1, title)
+/// ` 1:web × `, or ` 2:≡ main.rs × ` for a file. The last 3 columns are the close button.
+pub fn tab_label(i: usize, tab: &Tab) -> String {
+    let icon = if tab.panes[tab.focus].edit.is_some() { "≡ " } else { "" };
+    format!(" {}:{icon}{} × ", i + 1, tab.title())
 }
 
 pub fn draw(f: &mut Frame, app: &App) {
@@ -198,7 +200,7 @@ fn draw_tabbar(f: &mut Frame, app: &App, area: Rect) {
         .iter()
         .enumerate()
         .map(|(i, t)| {
-            let label = tab_label(i, &t.title());
+            let label = tab_label(i, t);
             if i == app.tab { label.black().on_cyan() } else { label.into() }
         })
         .collect();
@@ -220,7 +222,7 @@ fn draw_panes(f: &mut Frame, app: &App, area: Rect) {
     for (i, (pane, rect)) in tab.panes.iter().zip(pane_rects(area, tab.panes.len(), tab.stacked)).enumerate() {
         let focused = i == tab.focus && app.focus == Focus::Panes;
         let border = if focused { Style::new().cyan() } else { Style::new().dark_gray() };
-        let block = Block::bordered().title(format!(" {} ", pane.title())).border_style(border);
+        let block = Block::bordered().title(format!(" {} ", pane.long_title())).border_style(border);
         let inner = block.inner(rect);
         f.render_widget(block, rect);
         render_screen(f, inner, pane.parser.lock().unwrap().screen(), focused && pane.exit_code.is_none());
@@ -321,7 +323,6 @@ mod tests {
         let stacked = pane_rects(Rect::new(0, 0, 40, 10), 2, true);
         assert_eq!(stacked.iter().map(|r| r.height).sum::<u16>(), 10);
         assert_eq!(pane_inner(Rect::new(0, 0, 10, 5)), Rect::new(1, 1, 8, 3));
-        assert_eq!(tab_label(0, "web"), " 1:web ");
 
         assert_eq!(a.panel.width, 0, "no right panel without a remote pane");
 

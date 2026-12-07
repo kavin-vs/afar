@@ -124,17 +124,24 @@ impl Pane {
         self.parser.lock().unwrap().process(bytes);
     }
 
-    /// `host`, or `host:file` for an editor pane.
     /// The visible screen as plain text.
     pub fn screen_text(&self) -> String {
         self.parser.lock().unwrap().screen().contents()
     }
 
+    /// The host, or the file name for an editor pane (its tab shows a file icon).
     pub fn title(&self) -> String {
-        let host = self.host.as_deref().unwrap_or("local");
         match self.edit.as_deref().map(crate::files::parent_and_name) {
-            Some((_, name)) => format!("{host}:{name}"),
-            None => host.to_string(),
+            Some((_, name)) => name.to_string(),
+            None => self.host.as_deref().unwrap_or("local").to_string(),
+        }
+    }
+
+    /// Pane border title: the title, plus `host:path` for a file so it is clear where it lives.
+    pub fn long_title(&self) -> String {
+        match (&self.host, &self.edit) {
+            (Some(h), Some(path)) => format!("{h}:{path}"),
+            _ => self.title(),
         }
     }
 

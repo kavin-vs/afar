@@ -290,6 +290,26 @@ impl App {
         }
     }
 
+    /// Opens a remote file in a tab, or switches to the tab that already has it open.
+    fn open_file(&mut self, host: String, path: String) {
+        let open = |t: &Tab| t.panes.iter().any(|p| p.host.as_ref() == Some(&host) && p.edit.as_ref() == Some(&path));
+        match self.tabs.iter().position(open) {
+            Some(i) => {
+                self.tab = i;
+                self.focus = Focus::Panes;
+            }
+            None => self.open_tab_with(Some(host), Some(path)),
+        }
+    }
+
+    /// Closes tab `i` and every pane in it.
+    fn close_tab(&mut self, i: usize) {
+        let ids: Vec<usize> = self.tabs.get(i).map_or(vec![], |t| t.panes.iter().map(|p| p.id).collect());
+        for id in ids {
+            self.remove_pane(id);
+        }
+    }
+
     /// A new pane on the same host as the focused one.
     fn split(&mut self, stacked: bool) {
         let Some(host) = self.tabs.get(self.tab).map(|t| t.panes[t.focus].host.clone()) else { return };

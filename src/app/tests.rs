@@ -36,7 +36,8 @@ fn file_tree_browse_and_edit() {
     key(&mut app, KeyCode::Down);
     key(&mut app, KeyCode::Enter);
     assert_eq!(app.tabs.len(), 2, "file opens in a new tab");
-    assert_eq!(app.tabs[1].title(), "web:a.txt");
+    assert_eq!(app.tabs[1].title(), "a.txt");
+    assert_eq!(app.tabs[1].panes[0].long_title(), "web:/home/u/a.txt");
     let edit_id = app.tabs[1].panes[0].id;
     assert!(matches!(&sent(&buf)[..], [ToAgent::Edit { id, path, .. }] if *id == edit_id && path == "/home/u/a.txt"));
 
@@ -255,8 +256,8 @@ fn mouse_focuses_tabs_and_panes() {
     app.tabs[1].panes.push(Pane::pending(9, "b".into(), 10, 20));
     app.focus = Focus::Sidebar;
     let a = app.areas();
-    // " 1:a " is 5 columns wide, so this click lands on the second tab.
-    app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(a.tabbar.x + 6, a.tabbar.y));
+    // " 1:a × " is 7 columns wide, so this click lands on the second tab's title.
+    app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(a.tabbar.x + 8, a.tabbar.y));
     assert_eq!((app.tab, app.focus), (1, Focus::Panes));
     let right = pane_rects(a.panes, 2, false)[1];
     app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(right.x + 1, right.y + 1));
@@ -273,4 +274,40 @@ fn exited_pane_ignores_keys_and_cycle_handles_empty() {
     assert!(app.filter.is_empty());
     assert_eq!(App::cycle(0, 0, true), 0);
     assert_eq!(App::cycle(0, 3, false), 2);
+}
+
+#[test]
+fn file_click_opens_a_tab_once_and_x_closes_it() {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(vec!["web".into()], tx, Rect::new(0, 0, 100, 30));
+    let buf = app.fake_conn("web");
+    app.open_tab(Some("web".into()));
+    app.layout(app.area);
+    let entries = vec![Entry { name: "d".into(), dir: true }, Entry { name: "f.rs".into(), dir: false }];
+    app.handle(Event::Dir("web".into(), "/r".into(), entries));
+    sent(&buf);
+    let rows = app.areas().file_rows;
+    let click = |app: &mut App, row: u16| {
+        app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(rows.x + 2, rows.y + row));
+        app.layout(app.area);
+    };
+
+    click(&mut app, 1);
+    assert_eq!(sent(&buf), [ToAgent::ListDir { req: 2, path: "/r/d".into() }], "one click expands a dir");
+    app.handle(Event::Dir("web".into(), "/r/d".into(), vec![]));
+    click(&mut app, 2);
+    assert_eq!((app.tabs.len(), app.tab, app.focus), (2, 1, Focus::Panes), "one click opens a file as a tab");
+    assert_eq!(app.tabs[1].title(), "f.rs");
+    assert_eq!(crate::ui::tab_label(1, &app.tabs[1]), " 2:≡ f.rs × ");
+
+    app.tab = 0;
+    click(&mut app, 2);
+    assert_eq!((app.tabs.len(), app.tab), (2, 1), "the file's tab is reused, not opened twice");
+
+    // The second tab's "×" is the second-to-last column of its label.
+    let x = app.areas().tabbar.x
+        + (crate::ui::tab_label(0, &app.tabs[0]) + &crate::ui::tab_label(1, &app.tabs[1])).chars().count() as u16
+        - 2;
+    app.on_mouse(MouseEventKind::Down(MouseButton::Left), Position::new(x, app.areas().tabbar.y));
+    assert_eq!((app.tabs.len(), app.tab), (1, 0), "× closes the tab");
 }

@@ -114,7 +114,7 @@ impl App {
             KeyCode::End => t.sel = t.rows.len() - 1,
             KeyCode::Enter | KeyCode::Right if row.dir && !row.open => self.list_dir(&host, row.path),
             KeyCode::Enter if row.dir => t.collapse(t.sel),
-            KeyCode::Enter => self.open_tab_with(Some(host), Some(row.path)),
+            KeyCode::Enter => self.open_file(host, row.path),
             KeyCode::Left if row.dir && row.open && row.depth > 0 => t.collapse(t.sel),
             KeyCode::Left => match t.parent_index(t.sel) {
                 Some(i) => t.sel = i,
@@ -125,21 +125,18 @@ impl App {
         }
     }
 
-    /// Click on a file row: select it; a click on an already-selected row opens/toggles it.
+    /// Click on a file row: select it and open the file / expand or collapse the directory.
     pub(super) fn on_files_click(&mut self, y: u16, file_rows: Rect) {
         let Some(t) = self.files_host().and_then(|h| self.trees.get(h)) else { return };
         let i = t.offset + (y - file_rows.y) as usize;
         if i >= t.rows.len() {
             return;
         }
-        let again = self.focus == Focus::Files && t.sel == i;
         self.focus = Focus::Files;
         if let Some(t) = self.files_host().map(str::to_string).and_then(|h| self.trees.get_mut(&h)) {
             t.sel = i;
         }
-        if again {
-            self.on_files_key(KeyCode::Enter);
-        }
+        self.on_files_key(KeyCode::Enter);
     }
 
     pub(super) fn on_mouse(&mut self, kind: MouseEventKind, at: Position) {
@@ -171,8 +168,11 @@ impl App {
                 } else if a.tabbar.contains(at) {
                     let mut x = a.tabbar.x;
                     for (i, t) in self.tabs.iter().enumerate() {
-                        x += tab_label(i, &t.title()).chars().count() as u16;
-                        if at.x < x {
+                        x += tab_label(i, t).chars().count() as u16;
+                        if at.x + 3 >= x && at.x < x {
+                            self.close_tab(i);
+                            break;
+                        } else if at.x < x {
                             self.tab = i;
                             self.focus = Focus::Panes;
                             break;

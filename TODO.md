@@ -45,7 +45,7 @@ Target: three columns, like a code editor.
 Build it step by step, one PR per step, and review each one before starting the next:
 - [x] Step 1: Left sidebar lists ssh-config hosts only ("local" removed; `ctrl+b c` still opens a local shell).
   FILES (and PORTS under it) move to a right panel, shown while a remote pane is focused (test: `ui::tests::layout_geometry`)
-- [ ] Step 2: Click a file in the right panel → it opens as a tab in the middle (single click; tab title = file name; file icon; `×` closes)
+- [x] Step 2: Click a file in the right panel → it opens as a tab in the middle (single click; tab title = file name; file icon `≡`; `×` closes; an already-open file switches to its tab) (test: `app::tests::file_click_opens_a_tab_once_and_x_closes_it`)
 - [ ] Step 3: Built-in file view in the middle tab: show the file's contents with scrolling (new `proto` messages `ReadFile`/`FileData`; old ones untouched). `$EDITOR` stays available to edit
 - [ ] Step 4: Terminal dock: a terminal panel that pops over the bottom of the middle area; toggle with a key and a click; terminals run on the current host
 - [ ] Step 5: Right panel tab strip: `Files` now, `Ports` as a second tab (moves out from under FILES)
