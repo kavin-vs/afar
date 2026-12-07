@@ -1,5 +1,5 @@
-//! Remote file tree shown in the sidebar: a flat list of rows; expanding a directory inserts its children below it.
-//! Pure data. The app sends `ListDir` and feeds replies to `apply`.
+//! Remote file tree shown in the right panel: a flat list of rows; expanding a directory inserts its children below it.
+//! Also the read-only file view shown in a tab. Pure data. The app sends `ListDir`/`ReadFile` and feeds replies in.
 
 use crate::proto::Entry;
 
@@ -33,6 +33,29 @@ pub fn parent(path: &str) -> String {
     match path.trim_end_matches('/').rsplit_once('/') {
         Some(("", _)) | None => "/".into(),
         Some((p, _)) => p.into(),
+    }
+}
+
+/// A read-only file shown in a tab.
+#[derive(Default)]
+pub struct View {
+    /// `None` while loading; `Err` says why the file can't be shown.
+    pub lines: Option<Result<Vec<String>, String>>,
+    /// First visible line.
+    pub scroll: usize,
+}
+
+impl View {
+    pub fn set(&mut self, res: Result<String, String>) {
+        // Tabs to 4 spaces: a terminal cell can't hold a tab stop.
+        self.lines = Some(res.map(|t| t.lines().map(|l| l.replace('\t', "    ")).collect()));
+    }
+
+    /// Scrolls by `delta` lines, keeping the last line at the bottom of `height` rows at most.
+    pub fn scroll_by(&mut self, delta: isize, height: usize) {
+        let n = self.lines.as_ref().and_then(|l| l.as_ref().ok()).map_or(0, Vec::len);
+        let max = n.saturating_sub(height.max(1));
+        self.scroll = self.scroll.saturating_add_signed(delta).min(max);
     }
 }
 
@@ -129,6 +152,24 @@ mod tests {
         t.apply("/home", vec![e("u", true)]);
         assert_eq!(names(&t), [(0, "/home", true), (1, "u", false)]);
         assert_eq!(t.sel, 0);
+    }
+
+    #[test]
+    fn view_scrolls_within_the_file() {
+        let mut v = View::default();
+        v.scroll_by(5, 3);
+        assert_eq!(v.scroll, 0, "nothing to scroll while loading");
+        v.set(Ok((0..10).map(|i| format!("{i}\t.\n")).collect()));
+        assert_eq!(v.lines.as_ref().unwrap().as_ref().unwrap()[1], "1    .");
+        v.scroll_by(100, 4);
+        assert_eq!(v.scroll, 6, "last line stays at the bottom");
+        v.scroll_by(-2, 4);
+        assert_eq!(v.scroll, 4);
+        v.scroll_by(-100, 4);
+        assert_eq!(v.scroll, 0);
+        v.set(Err("binary".into()));
+        v.scroll_by(1, 4);
+        assert_eq!(v.scroll, 0);
     }
 
     #[test]

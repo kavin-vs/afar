@@ -61,6 +61,15 @@ fn handle(msg: ToAgent, ptys: &mut HashMap<usize, Pty>, tx: &Sender<FromAgent>) 
                 });
             });
         }
+        ToAgent::ReadFile { req, path } => {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(match read_file(&path) {
+                    Ok(text) => FromAgent::FileData { req, path, text },
+                    Err(msg) => FromAgent::FileError { req, path, msg },
+                });
+            });
+        }
         ToAgent::Input { id, data } => {
             if let Some(p) = ptys.get_mut(&id) {
                 let _ = p.writer.write_all(&data);
@@ -112,6 +121,22 @@ fn list_dir(path: &str) -> io::Result<(String, Vec<Entry>)> {
         .collect();
     entries.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| a.name.cmp(&b.name)));
     Ok((path.to_string_lossy().into_owned(), entries))
+}
+
+/// Largest file the viewer gets; bigger files are opened in `$EDITOR` instead.
+const MAX_VIEW: u64 = 1 << 20;
+
+/// A text file for the viewer. Binary files (a NUL in the first 8 KiB) and files over `MAX_VIEW` are refused.
+fn read_file(path: &str) -> Result<String, String> {
+    let len = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    if len > MAX_VIEW {
+        return Err(format!("too large to view ({} KiB); press e to open it in $EDITOR", len / 1024));
+    }
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    if bytes.iter().take(8192).any(|&b| b == 0) {
+        return Err("binary file; press e to open it in $EDITOR".into());
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// `$VISUAL`/`$EDITOR`/vi on `path`, run through a POSIX login shell so profile-set EDITOR is seen.
@@ -173,5 +198,18 @@ mod tests {
         let names: Vec<_> = entries.iter().map(|e| (e.name.as_str(), e.dir)).collect();
         assert_eq!(names, [("zdir", true), (".hidden", false), ("a.txt", false)]);
         assert!(list_dir("/does/not/exist").is_err());
+    }
+
+    #[test]
+    fn read_file_refuses_binary_and_missing() {
+        let d = std::env::temp_dir().join(format!("afar-read-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("t.txt"), b"a\nb\xff").unwrap();
+        std::fs::write(d.join("b.bin"), [1, 0, 2]).unwrap();
+        let p = |n: &str| d.join(n).to_string_lossy().into_owned();
+        assert_eq!(read_file(&p("t.txt")).unwrap(), "a\nb\u{fffd}");
+        assert!(read_file(&p("b.bin")).unwrap_err().contains("binary"));
+        assert!(read_file(&p("missing")).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 }

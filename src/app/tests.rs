@@ -38,11 +38,26 @@ fn file_tree_browse_and_edit() {
     assert_eq!(app.tabs.len(), 2, "file opens in a new tab");
     assert_eq!(app.tabs[1].title(), "a.txt");
     assert_eq!(app.tabs[1].panes[0].long_title(), "web:/home/u/a.txt");
-    let edit_id = app.tabs[1].panes[0].id;
-    assert!(matches!(&sent(&buf)[..], [ToAgent::Edit { id, path, .. }] if *id == edit_id && path == "/home/u/a.txt"));
+    assert_eq!(sent(&buf), [ToAgent::ReadFile { req: 3, path: "/home/u/a.txt".into() }], "a file opens as a view");
+    assert!(app.viewing() && app.files_host() == Some("web"), "the files panel stays while viewing");
+    app.handle(Event::File("web".into(), "/home/u/a.txt".into(), Ok("one\ntwo\nthree\n".into())));
+    key(&mut app, KeyCode::End);
+    let rows = app.tabs[1].panes[0].parser.lock().unwrap().screen().size().0.get() as usize;
+    assert_eq!(
+        app.tabs[1].panes[0].view.as_ref().unwrap().scroll,
+        3usize.saturating_sub(rows),
+        "short file: no scroll"
+    );
 
+    // `e` edits it in $EDITOR in another tab; a clean exit closes that tab and reloads the view.
+    key(&mut app, KeyCode::Char('e'));
+    assert_eq!(app.tabs.len(), 3);
+    let edit_id = app.tabs[2].panes[0].id;
+    assert!(matches!(&sent(&buf)[..], [ToAgent::Edit { id, path, .. }] if *id == edit_id && path == "/home/u/a.txt"));
     app.handle(Event::RemoteExit(edit_id, 0));
-    assert_eq!((app.tabs.len(), app.tab), (1, 0), "clean editor exit closes its tab");
+    assert_eq!((app.tabs.len(), app.tab), (2, 1), "clean editor exit closes its tab");
+    assert_eq!(sent(&buf), [ToAgent::ReadFile { req: 4, path: "/home/u/a.txt".into() }], "the view reloads");
+    prefixed(&mut app, KeyCode::Char('x'));
     app.handle(Event::RemoteExit(id, 1));
     assert_eq!(app.tabs.len(), 1, "a shell exit keeps the pane so the user can read it");
 
@@ -51,7 +66,7 @@ fn file_tree_browse_and_edit() {
     app.tabs[0].panes[0].exit_code = None;
     key(&mut app, KeyCode::Home);
     key(&mut app, KeyCode::Left);
-    assert_eq!(sent(&buf), [ToAgent::ListDir { req: 3, path: "/home".into() }]);
+    assert_eq!(sent(&buf), [ToAgent::ListDir { req: 5, path: "/home".into() }]);
 
     app.handle(Event::Disconnected("web".into()));
     assert!(app.trees.is_empty() && app.files_host().is_none());
@@ -74,7 +89,7 @@ fn end_then_enter_in_one_batch_acts_on_last_row() {
     for code in [KeyCode::End, KeyCode::Down, KeyCode::Enter] {
         app.on_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
-    assert!(matches!(&sent(&buf)[..], [ToAgent::Edit { path, .. }] if path == "/r/f"));
+    assert!(matches!(&sent(&buf)[..], [ToAgent::ReadFile { path, .. }] if path == "/r/f"));
 
     app.focus = Focus::Sidebar;
     for code in [KeyCode::End, KeyCode::Down] {

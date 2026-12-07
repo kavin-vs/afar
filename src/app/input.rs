@@ -89,12 +89,42 @@ impl App {
             }
             Focus::Panes => {
                 let Some(p) = self.focused_pane() else { return };
-                if p.exit_code.is_none() {
+                if p.view.is_some() {
+                    self.on_view_key(key.code);
+                } else if p.exit_code.is_none() {
                     p.send_key(key);
                 } else if key.code == KeyCode::Enter {
                     self.restart_focused();
                 }
             }
+        }
+    }
+
+    /// Keys in a file view: scroll, `e` edits in `$EDITOR`, `r` reloads.
+    fn on_view_key(&mut self, code: KeyCode) {
+        let Some(p) = self.focused_pane() else { return };
+        let (Some(host), Some(path)) = (p.host.clone(), p.edit.clone()) else { return };
+        let page = p.parser.lock().unwrap().screen().size().0.get() as isize;
+        let delta = match code {
+            KeyCode::Up | KeyCode::Char('k') => -1,
+            KeyCode::Down | KeyCode::Char('j') => 1,
+            KeyCode::PageUp => -page,
+            KeyCode::PageDown | KeyCode::Char(' ') => page,
+            KeyCode::Home | KeyCode::Char('g') => isize::MIN / 2,
+            KeyCode::End | KeyCode::Char('G') => isize::MAX / 2,
+            KeyCode::Char('e') => return self.open_tab_with(Some(host), Some(path)),
+            KeyCode::Char('r') => return self.read_file(&host, path),
+            _ => return,
+        };
+        self.scroll_view(delta);
+    }
+
+    /// Scrolls the focused pane's file view, if it is one.
+    fn scroll_view(&mut self, delta: isize) {
+        let Some(p) = self.focused_pane() else { return };
+        let height = p.parser.lock().unwrap().screen().size().0.get() as usize;
+        if let Some(v) = &mut p.view {
+            v.scroll_by(delta, height);
         }
     }
 
@@ -192,6 +222,9 @@ impl App {
                     t.sel =
                         if kind == MouseEventKind::ScrollUp { t.sel.saturating_sub(3) } else { (t.sel + 3).min(last) };
                 }
+            }
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if a.panes.contains(at) => {
+                self.scroll_view(if kind == MouseEventKind::ScrollUp { -3 } else { 3 });
             }
             MouseEventKind::ScrollUp if a.sidebar.contains(at) => self.sel = self.sel.saturating_sub(3),
             MouseEventKind::ScrollDown if a.sidebar.contains(at) => self.sel = (self.sel + 3).min(self.last_host()),

@@ -39,6 +39,11 @@ pub enum ToAgent {
         cols: u16,
         path: String,
     },
+    /// Read a text file for viewing. Answered with `FileData` or `FileError`.
+    ReadFile {
+        req: usize,
+        path: String,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -71,6 +76,18 @@ pub enum FromAgent {
     /// Listening TCP ports on the remote, sorted. Sent after `WatchPorts` and whenever the set changes.
     Ports {
         ports: Vec<u16>,
+    },
+    /// Reply to `ReadFile`: the file as text (invalid UTF-8 replaced).
+    FileData {
+        req: usize,
+        path: String,
+        text: String,
+    },
+    /// `ReadFile` failed: missing, unreadable, binary or too large.
+    FileError {
+        req: usize,
+        path: String,
+        msg: String,
     },
 }
 
@@ -131,6 +148,16 @@ mod tests {
         assert_eq!(serde_json::to_string(&ToAgent::WatchPorts).unwrap(), r#"{"t":"watch_ports"}"#);
         let p: FromAgent = serde_json::from_str(r#"{"t":"ports","ports":[22,3000]}"#).unwrap();
         assert_eq!(p, FromAgent::Ports { ports: vec![22, 3000] });
+    }
+
+    #[test]
+    fn read_file_wire_format() {
+        let r = serde_json::to_string(&ToAgent::ReadFile { req: 1, path: "/a".into() }).unwrap();
+        assert_eq!(r, r#"{"t":"read_file","req":1,"path":"/a"}"#);
+        let d: FromAgent = serde_json::from_str(r#"{"t":"file_data","req":1,"path":"/a","text":"hi"}"#).unwrap();
+        assert_eq!(d, FromAgent::FileData { req: 1, path: "/a".into(), text: "hi".into() });
+        let e: FromAgent = serde_json::from_str(r#"{"t":"file_error","req":1,"path":"/a","msg":"no"}"#).unwrap();
+        assert_eq!(e, FromAgent::FileError { req: 1, path: "/a".into(), msg: "no".into() });
     }
 
     #[test]

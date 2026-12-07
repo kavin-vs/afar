@@ -18,6 +18,8 @@ enum Backend {
     Remote(Shared),
     /// Waiting for the agent connection.
     Pending,
+    /// A read-only file view; there is no process.
+    View,
 }
 
 /// One terminal: a vt100 parser holding its screen, plus whatever produces the bytes.
@@ -29,6 +31,8 @@ pub struct Pane {
     pub parser: Arc<Mutex<vt100::Parser>>,
     /// Set once the process ends (255 = ssh/connection failure).
     pub exit_code: Option<u32>,
+    /// Some for a read-only file view (then `edit` is the file's path).
+    pub view: Option<crate::files::View>,
     backend: Backend,
 }
 
@@ -85,6 +89,7 @@ impl Pane {
             edit: None,
             parser,
             exit_code: None,
+            view: None,
             backend: Backend::Local { master: pair.master, writer, child },
         })
     }
@@ -92,7 +97,20 @@ impl Pane {
     pub fn pending(id: usize, host: String, rows: u16, cols: u16) -> Self {
         let parser = new_parser(rows, cols);
         parser.lock().unwrap().process(format!("connecting to {host}…\r\n").as_bytes());
-        Self { id, host: Some(host), edit: None, parser, exit_code: None, backend: Backend::Pending }
+        Self { id, host: Some(host), edit: None, parser, exit_code: None, view: None, backend: Backend::Pending }
+    }
+
+    /// A read-only view of `path` on `host`; its text arrives later through `View::set`.
+    pub fn viewer(id: usize, host: String, path: String, rows: u16, cols: u16) -> Self {
+        Self {
+            id,
+            host: Some(host),
+            edit: Some(path),
+            parser: new_parser(rows, cols),
+            exit_code: None,
+            view: Some(crate::files::View::default()),
+            backend: Backend::View,
+        }
     }
 
     pub fn is_pending(&self) -> bool {
@@ -164,7 +182,7 @@ impl Pane {
                 let _ = master.resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 });
             }
             Backend::Remote(stdin) => remote::send(stdin, &ToAgent::Resize { id: self.id, rows, cols }),
-            Backend::Pending => {}
+            Backend::Pending | Backend::View => {}
         }
     }
 
@@ -177,7 +195,7 @@ impl Pane {
                 let _ = writer.flush();
             }
             Backend::Remote(stdin) => remote::send(stdin, &ToAgent::Input { id: self.id, data }),
-            Backend::Pending => {}
+            Backend::Pending | Backend::View => {}
         }
     }
 }
@@ -192,7 +210,7 @@ impl Drop for Pane {
                 let _ = child.kill();
             }
             Backend::Remote(stdin) => remote::send(stdin, &ToAgent::Close { id: self.id }),
-            Backend::Pending => {}
+            Backend::Pending | Backend::View => {}
         }
     }
 }

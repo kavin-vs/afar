@@ -225,6 +225,10 @@ fn draw_panes(f: &mut Frame, app: &App, area: Rect) {
         let block = Block::bordered().title(format!(" {} ", pane.long_title())).border_style(border);
         let inner = block.inner(rect);
         f.render_widget(block, rect);
+        if let Some(view) = &pane.view {
+            draw_view(f, view, inner);
+            continue;
+        }
         render_screen(f, inner, pane.parser.lock().unwrap().screen(), focused && pane.exit_code.is_none());
         if let Some(code) = pane.exit_code {
             let msg = if code == 255 && pane.host.is_some() {
@@ -238,11 +242,32 @@ fn draw_panes(f: &mut Frame, app: &App, area: Rect) {
     }
 }
 
+/// A read-only file: line numbers in a dim gutter, then the text.
+// ponytail: no horizontal scroll or syntax colors; long lines are cut at the pane edge.
+fn draw_view(f: &mut Frame, view: &crate::files::View, area: Rect) {
+    let lines = match &view.lines {
+        None => return f.render_widget(Paragraph::new(" loading…".dark_gray()), area),
+        Some(Err(e)) => return f.render_widget(Paragraph::new(format!(" {e}").red()), area),
+        Some(Ok(l)) => l,
+    };
+    let width = lines.len().to_string().len().max(3);
+    let rows: Vec<Line> = lines
+        .iter()
+        .enumerate()
+        .skip(view.scroll)
+        .take(area.height as usize)
+        .map(|(i, l)| Line::from(vec![format!("{:>width$} ", i + 1).dark_gray(), Span::raw(l.as_str())]))
+        .collect();
+    f.render_widget(Paragraph::new(rows), area);
+}
+
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let hint = if app.prefix {
         " PREFIX  c local · % split │ · \" split ─ · x close · n/p tab · o pane · h hosts · f files · q quit"
     } else if app.focus == Focus::Sidebar {
         " type to filter · ↑↓ select · enter connect · esc clear/back · ctrl+b prefix"
+    } else if app.focus == Focus::Panes && app.viewing() {
+        " ↑↓ PgUp PgDn scroll · e edit in $EDITOR · r reload · ctrl+b x close · ctrl+b f files"
     } else if app.focus == Focus::Ports {
         " ↑↓ select · enter forward/stop · esc terminals"
     } else if app.focus == Focus::Files {
@@ -400,5 +425,24 @@ mod tests {
         term.draw(|f| draw(f, &app)).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("no hosts in ~/.ssh/config"));
+    }
+
+    #[test]
+    fn draws_file_view_with_line_numbers() {
+        let mut term = Terminal::new(TestBackend::new(20, 3)).unwrap();
+        let text = |term: &Terminal<TestBackend>| -> String {
+            term.backend().buffer().content().iter().map(|c| c.symbol()).collect()
+        };
+        let mut v = crate::files::View::default();
+        term.draw(|f| draw_view(f, &v, f.area())).unwrap();
+        assert!(text(&term).contains("loading…"));
+        v.set(Ok((1..=5).map(|i| format!("line{i}\n")).collect()));
+        v.scroll_by(2, 3);
+        term.draw(|f| draw_view(f, &v, f.area())).unwrap();
+        let t = text(&term);
+        assert!(t.contains("  3 line3") && t.contains("  5 line5") && !t.contains("line2"), "{t:?}");
+        v.set(Err("binary file".into()));
+        term.draw(|f| draw_view(f, &v, f.area())).unwrap();
+        assert!(text(&term).contains("binary file"));
     }
 }

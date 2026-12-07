@@ -376,6 +376,8 @@ fn pump(host: String, out: BufReader<std::process::ChildStdout>, tx: Sender<Even
                 Ok(FromAgent::DirEntries { path, entries, .. }) => Event::Dir(host.clone(), path, entries),
                 Ok(FromAgent::Error { msg, .. }) => Event::AgentError(host.clone(), msg),
                 Ok(FromAgent::Ports { ports }) => Event::Ports(host.clone(), ports),
+                Ok(FromAgent::FileData { path, text, .. }) => Event::File(host.clone(), path, Ok(text)),
+                Ok(FromAgent::FileError { path, msg, .. }) => Event::File(host.clone(), path, Err(msg)),
                 _ => continue,
             };
             if tx.send(ev).is_err() {

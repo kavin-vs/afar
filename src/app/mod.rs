@@ -120,11 +120,17 @@ impl App {
         self.hosts.iter().filter(|h| h.to_lowercase().contains(&f)).collect()
     }
 
-    /// The host whose files the sidebar shows: the focused pane's host, when it runs on the agent.
+    /// The host whose files the right panel shows: the focused pane's host, when it runs on the agent
+    /// (a shell or editor there, or a file view of it).
     pub fn files_host(&self) -> Option<&str> {
         let tab = self.tabs.get(self.tab)?;
         let p = tab.panes.get(tab.focus)?;
-        p.host.as_deref().filter(|h| p.is_remote() && self.conns.contains_key(*h))
+        p.host.as_deref().filter(|h| (p.is_remote() || p.view.is_some()) && self.conns.contains_key(*h))
+    }
+
+    /// The focused pane is a file view.
+    pub fn viewing(&self) -> bool {
+        self.tabs.get(self.tab).and_then(|t| t.panes.get(t.focus)).is_some_and(|p| p.view.is_some())
     }
 
     pub fn areas(&self) -> Areas {
@@ -290,15 +296,39 @@ impl App {
         }
     }
 
-    /// Opens a remote file in a tab, or switches to the tab that already has it open.
+    /// Opens a read-only view of a remote file in a tab, or switches to the tab that already shows it.
     fn open_file(&mut self, host: String, path: String) {
-        let open = |t: &Tab| t.panes.iter().any(|p| p.host.as_ref() == Some(&host) && p.edit.as_ref() == Some(&path));
-        match self.tabs.iter().position(open) {
-            Some(i) => {
-                self.tab = i;
-                self.focus = Focus::Panes;
-            }
-            None => self.open_tab_with(Some(host), Some(path)),
+        let shows = |p: &Pane| p.view.is_some() && p.host.as_ref() == Some(&host) && p.edit.as_ref() == Some(&path);
+        if let Some(i) = self.tabs.iter().position(|t| t.panes.iter().any(shows)) {
+            self.tab = i;
+            self.focus = Focus::Panes;
+            return;
+        }
+        let inner = pane_inner(self.areas().panes);
+        self.next_id += 1;
+        let pane = Pane::viewer(self.next_id, host.clone(), path.clone(), inner.height.max(1), inner.width.max(1));
+        self.read_file(&host, path);
+        self.tabs.push(Tab { panes: vec![pane], focus: 0, stacked: false });
+        self.tab = self.tabs.len() - 1;
+        self.focus = Focus::Panes;
+    }
+
+    fn read_file(&mut self, host: &str, path: String) {
+        if let Some(c) = self.conns.get(host) {
+            self.next_req += 1;
+            remote::send(&c.stdin, &ToAgent::ReadFile { req: self.next_req, path });
+        }
+    }
+
+    /// Asks again for `path` if a view shows it (after an editor saved it, or on `r`).
+    fn reload_views(&mut self, host: &str, path: &str) {
+        let shown = self
+            .tabs
+            .iter()
+            .flat_map(|t| &t.panes)
+            .any(|p| p.view.is_some() && p.host.as_deref() == Some(host) && p.edit.as_deref() == Some(path));
+        if shown {
+            self.read_file(host, path.to_string());
         }
     }
 
@@ -442,9 +472,22 @@ impl App {
             Event::RemoteExit(id, code) => {
                 let Some(p) = self.pane_mut(id) else { return };
                 p.exit_code = Some(code);
-                // A clean editor exit closes its tab, like closing a file tab in VS Code.
-                if code == 0 && p.edit.is_some() {
+                // A clean editor exit closes its tab, like closing a file tab in VS Code, and refreshes the file's view.
+                if code == 0
+                    && let (Some(h), Some(path)) = (p.host.clone(), p.edit.clone())
+                {
                     self.remove_pane(id);
+                    self.reload_views(&h, &path);
+                }
+            }
+            Event::File(host, path, res) => {
+                for p in self.tabs.iter_mut().flat_map(|t| &mut t.panes) {
+                    if p.host.as_ref() == Some(&host)
+                        && p.edit.as_ref() == Some(&path)
+                        && let Some(v) = &mut p.view
+                    {
+                        v.set(res.clone());
+                    }
                 }
             }
             Event::Dir(host, path, entries) => {

@@ -28,6 +28,8 @@ pub enum Event {
     /// A directory listing from a host's agent: (host, absolute path, entries).
     Dir(String, String, Vec<proto::Entry>),
     AgentError(String, String),
+    /// A file for the viewer: (host, path, text or why it can't be shown).
+    File(String, String, Result<String, String>),
     /// Listening ports on a host changed.
     Ports(String, Vec<u16>),
     /// A forward attempt finished: (host, remote port, tunnel or error).
