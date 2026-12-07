@@ -1,5 +1,25 @@
 # afar
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.png" />
+    <img src="assets/icon.png" alt="afar" width="100" />
+  </picture>
+</p>
+
+<p align="center">
+  <a href="#install">install</a> · <a href="#use">use</a> · <a href="TODO.md">roadmap</a> · <a href="CONTRIBUTING.md">contributing</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-666666?labelColor=333333" alt="Apache 2.0 license" /></a>
+  <a href="https://github.com/kavin-vs/afar/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kavin-vs/afar/ci.yml?branch=main&label=ci&labelColor=333333" alt="CI status" /></a>
+  <a href="https://github.com/kavin-vs/afar/releases/latest"><img src="https://img.shields.io/github/v/release/kavin-vs/afar?label=release&labelColor=333333&color=666666" alt="latest release" /></a>
+  <a href="https://github.com/kavin-vs/afar/stargazers"><img src="https://img.shields.io/github/stars/kavin-vs/afar?labelColor=333333&color=666666&logo=github" alt="GitHub stars" /></a>
+</p>
+
+---
+
 **Your remote machines, one terminal window.**
 
 afar is a terminal UI for working on servers over SSH. Pick a host from the sidebar and you get shells,
@@ -28,6 +48,9 @@ cargo install --git https://github.com/kavin-vs/afar
 ```
 
 Or download a prebuilt binary from [Releases](https://github.com/kavin-vs/afar/releases).
+
+On macOS, `just app` (from a clone) also installs `~/Applications/afar.app`, so afar shows up in Launchpad and
+Spotlight and opens in a Terminal window.
 
 ## Use
 

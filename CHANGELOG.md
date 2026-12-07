@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `just app` (macOS): installs `~/Applications/afar.app`, which opens afar in a Terminal window.
+
 ## 0.1.1 (2026-12-07)
 
 ### Fixed
