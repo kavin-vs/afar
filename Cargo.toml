@@ -1,6 +1,6 @@
 [package]
 name = "afar-cli"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Your remote machines, one terminal window: SSH hosts, panes and files in a single TUI"

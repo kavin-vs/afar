@@ -1,8 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-08)
+
+### Changed
+- Renamed from `afar` to `afar-cli`: the command, release binaries (`afar-cli-<os>-<arch>`) and folders
+  (`~/.afar-cli` locally, `$HOME/.afar-cli` on servers). Servers get the agent uploaded again on first connect;
+  old `~/.afar` folders can be deleted.
+- The sidebar lists ssh config hosts only; the file tree moved to a panel on the right.
 
 ### Added
+- Reconnect: when a connection drops, panes keep their screens and come back in place (editors reopen their
+  file). afar-cli tries once by itself; enter or `r` on a lost pane retries.
+- One click on a file opens it in a read-only view tab (scroll, `e` to edit, `r` to reload); tabs have a close button.
+- Terminal dock under the tabs (`ctrl+b t`): one shell per host, following the current tab.
 - `just app` (macOS): installs `~/Applications/afar-cli.app`, which opens afar-cli in a Terminal window.
 
 ## 0.1.1 (2026-12-07)
