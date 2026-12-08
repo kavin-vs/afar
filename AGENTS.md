@@ -1,7 +1,7 @@
-# afar: instructions for coding agents
+# afar-cli: instructions for coding agents
 
-afar is one Rust binary. `afar` runs a mouse-first TUI (sidebar, tabs, split panes, `ctrl+b` prefix).
-`afar agent` runs on the remote host and talks to the TUI over ssh stdio. Read `PLAN.md` for the design and `TODO.md` for what is left.
+afar-cli is one Rust binary. `afar-cli` runs a mouse-first TUI (sidebar, tabs, split panes, `ctrl+b` prefix).
+`afar-cli agent` runs on the remote host and talks to the TUI over ssh stdio. Read `PLAN.md` for the design and `TODO.md` for what is left.
 
 ## Commands
 
@@ -12,7 +12,7 @@ cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 just check                        # the three above
-just agents                       # cross-build Linux agents into ~/.afar/agents (needs zig + cargo-zigbuild)
+just agents                       # cross-build Linux agents into ~/.afar-cli/agents (needs zig + cargo-zigbuild)
 git config core.hooksPath .githooks   # once per clone: runs the checks above before push
 ```
 
@@ -22,7 +22,7 @@ Finish every change with fmt + clippy + test green. Do not bypass hooks (`--no-v
 
 | File | Owns |
 |---|---|
-| `src/main.rs` | entry, CLI parsing (`afar`, `afar <host>`, `agent`, `--version`, `--help`), event loop, `Event` enum |
+| `src/main.rs` | entry, CLI parsing (`afar-cli`, `afar-cli <host>`, `agent`, `--version`, `--help`), event loop, `Event` enum |
 | `src/app/mod.rs` | `App` state and actions (open/split/close, connection events). No drawing |
 | `src/app/input.rs` | keyboard and mouse → `App` actions |
 | `src/app/tests.rs` | `App` tests, using `Pane::pending` and `App::fake_conn` instead of real ssh |

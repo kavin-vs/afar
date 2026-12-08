@@ -339,7 +339,7 @@ impl App {
         self.open_tab_with(host, None);
     }
 
-    /// `afar <host>`: select the host in the sidebar (adding it if ssh config doesn't list it) and connect.
+    /// `afar-cli <host>`: select the host in the sidebar (adding it if ssh config doesn't list it) and connect.
     pub fn open_host(&mut self, host: String) {
         if !self.hosts.contains(&host) {
             self.hosts.insert(0, host.clone());

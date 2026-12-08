@@ -1,4 +1,4 @@
-//! `afar agent`: the remote side. It reads ToAgent lines on stdin, runs PTYs, and writes FromAgent lines on stdout.
+//! `afar-cli agent`: the remote side. It reads ToAgent lines on stdin, runs PTYs, and writes FromAgent lines on stdout.
 //! When stdin closes (the ssh connection drops) every shell is killed.
 
 use std::collections::HashMap;
@@ -102,7 +102,7 @@ fn start(
             ptys.insert(id, p);
         }
         Err(e) => {
-            let _ = tx.send(FromAgent::Data { id, data: format!("afar agent: {e}\r\n").into_bytes() });
+            let _ = tx.send(FromAgent::Data { id, data: format!("afar-cli agent: {e}\r\n").into_bytes() });
             let _ = tx.send(FromAgent::Exit { id, code: 1 });
         }
     }
@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn list_dir_sorts_dirs_first_and_resolves_path() {
-        let d = std::env::temp_dir().join(format!("afar-ls-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("afar-cli-ls-{}", std::process::id()));
         std::fs::create_dir_all(d.join("zdir")).unwrap();
         std::fs::write(d.join("a.txt"), "").unwrap();
         std::fs::write(d.join(".hidden"), "").unwrap();
@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn read_file_refuses_binary_and_missing() {
-        let d = std::env::temp_dir().join(format!("afar-read-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("afar-cli-read-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(d.join("t.txt"), b"a\nb\xff").unwrap();
         std::fs::write(d.join("b.bin"), [1, 0, 2]).unwrap();

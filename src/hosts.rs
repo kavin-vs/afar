@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn parses_hosts_and_includes() {
-        let home = std::env::temp_dir().join(format!("afar-test-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("afar-cli-test-{}", std::process::id()));
         std::fs::create_dir_all(home.join(".ssh/conf.d")).unwrap();
         std::fs::write(home.join(".ssh/conf.d/a.conf"), "Host inc1\n").unwrap();
         std::fs::write(home.join(".ssh/conf.d/skip.txt"), "Host nope\n").unwrap();

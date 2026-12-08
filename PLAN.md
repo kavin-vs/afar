@@ -1,4 +1,4 @@
-# afar — plan
+# afar-cli — plan
 
 A single Rust binary that runs in your terminal, works as a mouse-first TUI (a sidebar, tabs and split
 panes), and does what **VS Code Remote-SSH** does: pick a host, set up a
@@ -53,7 +53,7 @@ tunnel plus token. Nothing listens on a remote port, so no token is needed. Port
 ```mermaid
 flowchart LR
     subgraph Local["Local machine (macOS / Linux / Windows)"]
-        TUI["afar TUI<br/>ratatui + crossterm"]
+        TUI["afar-cli TUI<br/>ratatui + crossterm"]
         Hosts["~/.ssh/config<br/>parser"]
         Conn["Connection manager<br/>(one per host)"]
         SSH["system ssh process"]
@@ -63,7 +63,7 @@ flowchart LR
     end
 
     subgraph Remote["Remote host"]
-        Agent["afar agent<br/>(same binary, `afar agent`)"]
+        Agent["afar-cli agent<br/>(same binary, `afar-cli agent`)"]
         PTY["PTYs (shells)"]
         FS["File system"]
         Ports["Listening ports<br/>(/proc/net/tcp)"]
@@ -75,7 +75,7 @@ flowchart LR
     SSH <-->|"stdin/stdout<br/>framed JSON messages"| Agent
 ```
 
-One binary handles both sides: `afar` runs the TUI and `afar agent` runs the remote side. CI
+One binary handles both sides: `afar-cli` runs the TUI and `afar-cli agent` runs the remote side. CI
 cross-compiles it for linux x64/arm64, macOS x64/arm64 and Windows x64.
 
 ---
@@ -93,15 +93,15 @@ sequenceDiagram
 
     U->>T: pick host from sidebar (from ~/.ssh/config)
     T->>C: connect(host)
-    C->>S: ssh -T host 'uname -sm; cat ~/.afar/bin/VERSION'
+    C->>S: ssh -T host 'uname -sm; cat ~/.afar-cli/bin/VERSION'
     S->>R: run
     R-->>C: "Linux x86_64" + version (or missing)
     alt agent missing or version mismatch
         C->>C: get binary for target (release URL or local cache)
-        C->>S: ssh host 'mkdir -p ~/.afar/bin && cat > …tmp && chmod +x && mv'
+        C->>S: ssh host 'mkdir -p ~/.afar-cli/bin && cat > …tmp && chmod +x && mv'
         Note over C,S: upload by piping bytes to stdin, with no scp/sftp dependency<br/>(phase 4: let the remote curl the binary itself if it has internet)
     end
-    C->>S: ssh -T host '~/.afar/bin/afar agent'
+    C->>S: ssh -T host '~/.afar-cli/bin/afar-cli agent'
     S->>A: start
     A-->>C: Hello{version, os, home}
     C-->>T: Connected (status dot turns green)
@@ -122,7 +122,7 @@ sequenceDiagram
 
 ## 4. Message protocol (agent ⇄ client)
 
-The transport is newline-delimited JSON over ssh stdio. It is easy to debug (`afar agent` can be run
+The transport is newline-delimited JSON over ssh stdio. It is easy to debug (`afar-cli agent` can be run
 by hand and typed into).
 PTY bytes are base64 in JSON for v1.
 <!-- ponytail: JSON+base64 costs about 33% extra on PTY traffic; switch to length-prefixed bincode frames if it shows up in profiling. -->
@@ -156,7 +156,7 @@ multiplexer.
 ## 5. UI layout
 
 ```
-┌─ afar ──────────────────┬──────────────────────────────────────────────┐
+┌─ afar-cli ──────────────────┬──────────────────────────────────────────────┐
 │ HOSTS                   │ [prod-1: bash] [prod-1: htop] [local: zsh]   │ ← tabs
 │ ● prod-1      connected │┌────────────────────────┬───────────────────┐│
 │ ○ staging     idle      ││ ~$ tail -f app.log     │ ~$ htop           ││ ← split panes
@@ -196,10 +196,10 @@ flowchart LR
 |---|---|---|
 | **0. Skeleton** ✅ | `cargo new`, TUI with sidebar + one local shell pane (portable-pty + vt100), `ctrl+b q` quit | no |
 | **1. SSH terminals** ✅ | parse `~/.ssh/config` hosts into the sidebar; connect = run `ssh -t host` **inside a local PTY**; tabs and splits; connection status from the process's exit | **no** (this already gives 80% of the value) |
-| **2. Agent** ✅ | `afar agent` subcommand, detect + upload + version check, JSON protocol, PTYs run on the agent over one ssh connection (reconnect: still open, see TODO.md) | yes |
+| **2. Agent** ✅ | `afar-cli agent` subcommand, detect + upload + version check, JSON protocol, PTYs run on the agent over one ssh connection (reconnect: still open, see TODO.md) | yes |
 | **3. Remote files** ✅ | sidebar file tree (`ListDir`); `Enter` opens the file in `$EDITOR` **in a remote pane** (no editor of our own) | yes |
 | **4. Ports** ✅ | agent reports listening ports; one-click forward with `ssh -O forward -L` over a ControlMaster connection (unix) or a separate `ssh -N -L` (Windows) | yes |
-| **5. Polish** | config file (`~/.config/afar/config.toml`), themes, release builds for every OS, install script | — |
+| **5. Polish** | config file (`~/.config/afar-cli/config.toml`), themes, release builds for every OS, install script | — |
 
 Phase 1 is a deliberate shortcut. It needs no agent, no protocol and no install step, and the user still
 gets a working multi-host SSH terminal manager. Phase 2 is the step that makes it "Remote-SSH". The agent
@@ -229,10 +229,10 @@ and 2FA. We also skip `ssh2-config`, because a 40-line parser for `Host`/`HostNa
 ## 8. Project layout (planned, few files)
 
 ```
-afar/
+afar-cli/
 ├── Cargo.toml
 ├── src/
-│   ├── main.rs        # clap: `afar` (TUI) | `afar agent`
+│   ├── main.rs        # clap: `afar-cli` (TUI) | `afar-cli agent`
 │   ├── app/           # App state + actions (mod.rs), input.rs, tests.rs
 │   ├── ui.rs          # render(&AppState), pure
 │   ├── pane.rs        # PTY + vt100 parser per pane
@@ -248,10 +248,10 @@ Split a file only when it grows past about 500 lines.
 ---
 
 ## 8b. Agent binaries (phase 2, as built)
-- Install path on the remote: `~/.afar/bin/<content-hash>/afar`. A rebuild changes the hash, which triggers a reinstall.
+- Install path on the remote: `~/.afar-cli/bin/<content-hash>/afar-cli`. A rebuild changes the hash, which triggers a reinstall.
 - Which binary gets uploaded, first match wins: the client's own executable (same OS and arch), then
-  `~/.afar/agents/afar-<os>-<arch>` (built locally with `just agents`), then `~/.afar/cache/v<version>/`, filled on demand
-  by downloading `afar-<os>-<arch>` from the GitHub release tagged `v<version>` with `curl` and checking it against
+  `~/.afar-cli/agents/afar-cli-<os>-<arch>` (built locally with `just agents`), then `~/.afar-cli/cache/v<version>/`, filled on demand
+  by downloading `afar-cli-<os>-<arch>` from the GitHub release tagged `v<version>` with `curl` and checking it against
   that release's `SHA256SUMS`. Pinning to the client's version keeps both sides on the same protocol.
 - The agent connection uses `BatchMode=yes` plus ControlMaster (unix). If it fails (password, unknown host key, no binary), the pane falls back to plain `ssh` in a PTY.
 

@@ -1,4 +1,4 @@
-//! Messages between the client and `afar agent`: one JSON object per line over ssh stdio.
+//! Messages between the client and `afar-cli agent`: one JSON object per line over ssh stdio.
 
 use std::io::{self, Write};
 

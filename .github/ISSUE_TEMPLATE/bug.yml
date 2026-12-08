@@ -12,5 +12,5 @@ body:
     attributes: { label: Shortest steps to reproduce }
     validations: { required: true }
   - type: input
-    attributes: { label: "afar version, local OS, remote OS, terminal" }
+    attributes: { label: "afar-cli version, local OS, remote OS, terminal" }
     validations: { required: true }

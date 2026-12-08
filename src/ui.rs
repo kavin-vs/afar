@@ -123,7 +123,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, a: &Areas) {
     } else {
         Line::from(vec![" / ".dark_gray(), app.filter.clone().yellow(), "▏".into()])
     };
-    let header = vec![Line::from(" afar".bold()), search];
+    let header = vec![Line::from(" afar-cli".bold()), search];
     f.render_widget(Paragraph::new(header).block(Block::new().borders(Borders::RIGHT)), a.sidebar);
 
     let shown = app.shown();
@@ -451,7 +451,7 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
         term.draw(|f| draw(f, &app)).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-        for want in ["afar", "web", "no open terminals", "ctrl+b prefix"] {
+        for want in ["afar-cli", "web", "no open terminals", "ctrl+b prefix"] {
             assert!(text.contains(want), "missing {want:?}");
         }
         assert!(!text.contains("○ local"), "the sidebar lists ssh config hosts only");

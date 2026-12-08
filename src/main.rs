@@ -37,14 +37,14 @@ pub enum Event {
 }
 
 const USAGE: &str = "\
-afar: work on remote machines over SSH from your terminal
+afar-cli: work on remote machines over SSH from your terminal
 
 Usage:
-  afar            open the TUI (hosts come from ~/.ssh/config)
-  afar <host>     open the TUI connected to <host> (an ssh config alias or user@host)
-  afar agent      remote side; afar runs this on the host itself
-  afar --version  print the version
-  afar --help     print this help
+  afar-cli            open the TUI (hosts come from ~/.ssh/config)
+  afar-cli <host>     open the TUI connected to <host> (an ssh config alias or user@host)
+  afar-cli agent      remote side; afar-cli runs this on the host itself
+  afar-cli --version  print the version
+  afar-cli --help     print this help
 ";
 
 #[derive(Debug, PartialEq)]
@@ -73,7 +73,7 @@ fn main() -> Result<()> {
     let host = match parse(&args) {
         Ok(Cmd::Agent) => return agent::run(),
         Ok(Cmd::Version) => {
-            println!("afar {}", env!("CARGO_PKG_VERSION"));
+            println!("afar-cli {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         Ok(Cmd::Help) => {
@@ -82,7 +82,7 @@ fn main() -> Result<()> {
         }
         Ok(Cmd::Tui(host)) => host,
         Err(e) => {
-            eprint!("afar: {e}\n\n{USAGE}");
+            eprint!("afar-cli: {e}\n\n{USAGE}");
             std::process::exit(2);
         }
     };

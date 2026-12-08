@@ -14,11 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: afar-linux-x86_64 }
-          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, name: afar-linux-aarch64 }
-          - { os: macos-latest, target: x86_64-apple-darwin, name: afar-macos-x86_64 }
-          - { os: macos-latest, target: aarch64-apple-darwin, name: afar-macos-aarch64 }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: afar-windows-x86_64.exe }
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, name: afar-cli-linux-x86_64 }
+          - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, name: afar-cli-linux-aarch64 }
+          - { os: macos-latest, target: x86_64-apple-darwin, name: afar-cli-macos-x86_64 }
+          - { os: macos-latest, target: aarch64-apple-darwin, name: afar-cli-macos-aarch64 }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, name: afar-cli-windows-x86_64.exe }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +39,7 @@ jobs:
           else
             cargo build --locked --release --target ${{ matrix.target }}
           fi
-          bin=target/${{ matrix.target }}/release/afar
+          bin=target/${{ matrix.target }}/release/afar-cli
           [ "$RUNNER_OS" = Windows ] && bin="$bin.exe"
           cp "$bin" ${{ matrix.name }}
       - uses: actions/upload-artifact@v7
@@ -55,8 +55,8 @@ jobs:
         with:
           merge-multiple: true
       - name: Checksums
-        run: sha256sum afar-* > SHA256SUMS
+        run: sha256sum afar-cli-* > SHA256SUMS
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" afar-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" afar-cli-* SHA256SUMS --repo "$GITHUB_REPOSITORY" --generate-notes

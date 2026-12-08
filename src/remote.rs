@@ -1,7 +1,7 @@
 //! The client side of an agent connection. It installs the agent if missing, starts it over system ssh, and pumps its messages.
 //!
 //! Flow: one ssh call runs a launch script. The script either `exec`s an installed agent (it prints Hello)
-//! or prints `AFAR_NEED <uname -s> <uname -m>`. In that case we upload the matching binary and try once more.
+//! or prints `AFAR_CLI_NEED <uname -s> <uname -m>`. In that case we upload the matching binary and try once more.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
@@ -94,13 +94,13 @@ fn control_dir() -> Option<PathBuf> {
     use std::hash::Hash;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let home = std::env::home_dir()?;
-    let dir = home.join(".afar/cm");
+    let dir = home.join(".afar-cli/cm");
     if fits_socket(&dir) {
         return std::fs::create_dir_all(&dir).is_ok().then_some(dir);
     }
     let mut h = DefaultHasher::new();
     home.hash(&mut h);
-    let dir = PathBuf::from(format!("/tmp/afar-{:08x}", h.finish() as u32));
+    let dir = PathBuf::from(format!("/tmp/afar-cli-{:08x}", h.finish() as u32));
     let _ = std::fs::DirBuilder::new().mode(0o700).create(&dir);
     // /tmp is shared: only use a real directory that we own and nobody else can read.
     let uid = std::fs::metadata(&home).ok()?.uid();
@@ -129,18 +129,18 @@ struct AgentBin {
 
 /// Agent binaries we can install, first match per platform wins:
 /// 1. this executable (for remotes on our own platform),
-/// 2. `~/.afar/agents/afar-<os>-<arch>`: ones you built yourself (`just agents`),
-/// 3. `~/.afar/cache/v<version>/afar-<os>-<arch>`: ones downloaded from the release (see `download`).
+/// 2. `~/.afar-cli/agents/afar-cli-<os>-<arch>`: ones you built yourself (`just agents`),
+/// 3. `~/.afar-cli/cache/v<version>/afar-cli-<os>-<arch>`: ones downloaded from the release (see `download`).
 fn agent_bins() -> Vec<AgentBin> {
     let mut found: Vec<AgentBin> = vec![];
     if let Ok(exe) = std::env::current_exe() {
         found.extend(load_bin(std::env::consts::OS, std::env::consts::ARCH, exe));
     }
     let Some(home) = std::env::home_dir() else { return found };
-    for dir in [home.join(".afar/agents"), cache_dir(&home)] {
+    for dir in [home.join(".afar-cli/agents"), cache_dir(&home)] {
         for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            if let Some((os, arch)) = name.strip_prefix("afar-").and_then(|r| r.split_once('-'))
+            if let Some((os, arch)) = name.strip_prefix("afar-cli-").and_then(|r| r.split_once('-'))
                 && !name.ends_with(".tmp")
                 && !found.iter().any(|f| f.os == os && f.arch == arch)
             {
@@ -159,7 +159,7 @@ fn load_bin(os: &str, arch: &str, path: PathBuf) -> Option<AgentBin> {
 }
 
 fn cache_dir(home: &Path) -> PathBuf {
-    home.join(".afar/cache").join(concat!("v", env!("CARGO_PKG_VERSION")))
+    home.join(".afar-cli/cache").join(concat!("v", env!("CARGO_PKG_VERSION")))
 }
 
 /// Release asset URL for this exact version, so the agent always speaks our protocol.
@@ -173,7 +173,7 @@ fn release_url(file: &str) -> String {
 // compromised release; add signature checks (minisign/cosign) if releases ever need that guarantee.
 fn download(os: &str, arch: &str) -> Result<AgentBin, String> {
     let home = std::env::home_dir().ok_or("no home directory")?;
-    let name = format!("afar-{os}-{arch}");
+    let name = format!("afar-cli-{os}-{arch}");
     let sums = curl(&release_url("SHA256SUMS"))?;
     let bytes = curl(&release_url(&name))?;
     verify(&bytes, &String::from_utf8_lossy(&sums), &name)?;
@@ -242,15 +242,15 @@ fn normalize(uname: &str) -> (String, String) {
 }
 
 fn install_dir(hash: &str) -> String {
-    format!("$HOME/.afar/bin/{hash}")
+    format!("$HOME/.afar-cli/bin/{hash}")
 }
 
 fn launch_script(bins: &[AgentBin]) -> String {
     let mut s = String::from("P=\"\"; case \"$(uname -s) $(uname -m)\" in ");
     for b in bins {
-        s += &format!("{}) P=\"{}/afar\";; ", uname_patterns(&b.os, &b.arch), install_dir(&b.hash));
+        s += &format!("{}) P=\"{}/afar-cli\";; ", uname_patterns(&b.os, &b.arch), install_dir(&b.hash));
     }
-    s += "esac; if [ -n \"$P\" ] && [ -x \"$P\" ]; then exec \"$P\" agent; fi; echo \"AFAR_NEED $(uname -s) $(uname -m)\"";
+    s += "esac; if [ -n \"$P\" ] && [ -x \"$P\" ]; then exec \"$P\" agent; fi; echo \"AFAR_CLI_NEED $(uname -s) $(uname -m)\"";
     s
 }
 
@@ -323,7 +323,7 @@ fn try_connect(host: &str, tx: &Sender<Event>) -> Result<Conn, String> {
         let _ = child.kill();
         let _ = child.wait();
 
-        let Some(uname) = line.trim().strip_prefix("AFAR_NEED ") else {
+        let Some(uname) = line.trim().strip_prefix("AFAR_CLI_NEED ") else {
             return Err(last_line(err));
         };
         if attempt == 1 {
@@ -332,7 +332,7 @@ fn try_connect(host: &str, tx: &Sender<Event>) -> Result<Conn, String> {
         let (os, arch) = normalize(uname);
         if !bins.iter().any(|b| b.os == os && b.arch == arch) {
             let bin = download(&os, &arch).map_err(|e| {
-                format!("no agent for {os}-{arch} ({e}); build one with `just agents` into ~/.afar/agents")
+                format!("no agent for {os}-{arch} ({e}); build one with `just agents` into ~/.afar-cli/agents")
             })?;
             bins.push(bin);
         }
@@ -347,7 +347,7 @@ fn upload(host: &str, bin: &AgentBin) -> Result<(), String> {
     let bytes = std::fs::read(&bin.path).map_err(|e| format!("read {}: {e}", bin.path.display()))?;
     let d = install_dir(&bin.hash);
     let script = format!(
-        "mkdir -p \"{d}\" && cat > \"{d}/afar.tmp\" && chmod +x \"{d}/afar.tmp\" && mv \"{d}/afar.tmp\" \"{d}/afar\""
+        "mkdir -p \"{d}\" && cat > \"{d}/afar-cli.tmp\" && chmod +x \"{d}/afar-cli.tmp\" && mv \"{d}/afar-cli.tmp\" \"{d}/afar-cli\""
     );
     let mut child = ssh(host, &[])
         .arg(sh(&script))
@@ -414,7 +414,7 @@ mod tests {
         assert_eq!(uname_patterns("macos", "aarch64"), "\"Darwin aarch64\"|\"Darwin arm64\"");
         let bins = vec![AgentBin { os: "linux".into(), arch: "x86_64".into(), path: "x".into(), hash: "ab".into() }];
         let s = launch_script(&bins);
-        assert!(s.contains("\"Linux x86_64\") P=\"$HOME/.afar/bin/ab/afar\";;"));
+        assert!(s.contains("\"Linux x86_64\") P=\"$HOME/.afar-cli/bin/ab/afar-cli\";;"));
         sh(&s); // panics if the script picked up a quote
     }
 
@@ -429,38 +429,39 @@ mod tests {
         assert_eq!(normalize("Linux aarch64"), ("linux".into(), "aarch64".into()));
         assert_eq!(normalize("FreeBSD"), ("freebsd".into(), "".into()));
         assert_eq!(uname_patterns("linux", "x86_64"), "\"Linux x86_64\"");
-        assert_eq!(install_dir("ff"), "$HOME/.afar/bin/ff");
+        assert_eq!(install_dir("ff"), "$HOME/.afar-cli/bin/ff");
         let s = launch_script(&[]);
-        assert!(s.contains("AFAR_NEED"), "no binaries: script still reports the platform");
+        assert!(s.contains("AFAR_CLI_NEED"), "no binaries: script still reports the platform");
     }
 
     #[test]
     fn verify_checks_the_named_line() {
         // sha256("abc"), a published test vector
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        let sums = format!("0000  afar-macos-aarch64\n{abc}  afar-linux-x86_64\n{abc} *afar-linux-aarch64\n");
-        assert_eq!(verify(b"abc", &sums, "afar-linux-x86_64"), Ok(()));
-        let upper = format!("{}  afar-linux-x86_64\n", abc.to_uppercase());
-        assert_eq!(verify(b"abc", &upper, "afar-linux-x86_64"), Ok(()), "uppercase hex");
-        assert_eq!(verify(b"abc", &sums, "afar-linux-aarch64"), Ok(()), "binary-mode '*name' lines");
-        assert!(verify(b"abd", &sums, "afar-linux-x86_64").unwrap_err().contains("mismatch"));
-        assert!(verify(b"abc", &sums, "afar-macos-aarch64").unwrap_err().contains("mismatch"));
-        assert!(verify(b"abc", &sums, "afar-linux-riscv64").unwrap_err().contains("not listed"));
+        let sums =
+            format!("0000  afar-cli-macos-aarch64\n{abc}  afar-cli-linux-x86_64\n{abc} *afar-cli-linux-aarch64\n");
+        assert_eq!(verify(b"abc", &sums, "afar-cli-linux-x86_64"), Ok(()));
+        let upper = format!("{}  afar-cli-linux-x86_64\n", abc.to_uppercase());
+        assert_eq!(verify(b"abc", &upper, "afar-cli-linux-x86_64"), Ok(()), "uppercase hex");
+        assert_eq!(verify(b"abc", &sums, "afar-cli-linux-aarch64"), Ok(()), "binary-mode '*name' lines");
+        assert!(verify(b"abd", &sums, "afar-cli-linux-x86_64").unwrap_err().contains("mismatch"));
+        assert!(verify(b"abc", &sums, "afar-cli-macos-aarch64").unwrap_err().contains("mismatch"));
+        assert!(verify(b"abc", &sums, "afar-cli-linux-riscv64").unwrap_err().contains("not listed"));
     }
 
     #[test]
     fn release_url_pins_this_version() {
-        let url = release_url("afar-linux-x86_64");
+        let url = release_url("afar-cli-linux-x86_64");
         assert!(url.starts_with("https://github.com/"), "{url}");
-        assert!(url.ends_with(&format!("/releases/download/v{}/afar-linux-x86_64", env!("CARGO_PKG_VERSION"))));
+        assert!(url.ends_with(&format!("/releases/download/v{}/afar-cli-linux-x86_64", env!("CARGO_PKG_VERSION"))));
     }
 
     #[test]
     #[cfg(unix)]
     fn control_socket_path_fits() {
-        assert!(fits_socket(Path::new("/Users/someone/.afar/cm")));
-        assert!(fits_socket(Path::new("/tmp/afar-0123abcd")));
-        let long = format!("/Users/{}/.afar/cm", "x".repeat(40));
+        assert!(fits_socket(Path::new("/Users/someone/.afar-cli/cm")));
+        assert!(fits_socket(Path::new("/tmp/afar-cli-0123abcd")));
+        let long = format!("/Users/{}/.afar-cli/cm", "x".repeat(40));
         assert!(!fits_socket(Path::new(&long)), "long home folders must not be used for the socket");
     }
 }

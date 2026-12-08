@@ -1,9 +1,9 @@
-# afar
+# afar-cli
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/icon-dark.png" />
-    <img src="assets/icon.png" alt="afar" width="100" />
+    <img src="assets/icon.png" alt="afar-cli" width="100" />
   </picture>
 </p>
 
@@ -13,25 +13,25 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-666666?labelColor=333333" alt="Apache 2.0 license" /></a>
-  <a href="https://github.com/kavin-vs/afar/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kavin-vs/afar/ci.yml?branch=main&label=ci&labelColor=333333" alt="CI status" /></a>
-  <a href="https://github.com/kavin-vs/afar/releases/latest"><img src="https://img.shields.io/github/v/release/kavin-vs/afar?label=release&labelColor=333333&color=666666" alt="latest release" /></a>
-  <a href="https://github.com/kavin-vs/afar/stargazers"><img src="https://img.shields.io/github/stars/kavin-vs/afar?labelColor=333333&color=666666&logo=github" alt="GitHub stars" /></a>
+  <a href="https://github.com/kavin-vs/afar-cli/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kavin-vs/afar-cli/ci.yml?branch=main&label=ci&labelColor=333333" alt="CI status" /></a>
+  <a href="https://github.com/kavin-vs/afar-cli/releases/latest"><img src="https://img.shields.io/github/v/release/kavin-vs/afar-cli?label=release&labelColor=333333&color=666666" alt="latest release" /></a>
+  <a href="https://github.com/kavin-vs/afar-cli/stargazers"><img src="https://img.shields.io/github/stars/kavin-vs/afar-cli?labelColor=333333&color=666666&logo=github" alt="GitHub stars" /></a>
 </p>
 
 ---
 
 **Your remote machines, one terminal window.**
 
-afar is a terminal UI for working on servers over SSH. Pick a host from the sidebar and you get shells,
+afar-cli is a terminal UI for working on servers over SSH. Pick a host from the sidebar and you get shells,
 tabs, split panes and a file tree on that machine, all in the terminal you already use. It's one Rust
 binary: no Electron, no daemon to set up, nothing to install on the server by hand.
 
 - **Every host in one place.** Your `~/.ssh/config` hosts are already in the sidebar (including `Include`d
   files). Type to filter, press enter, you're in. Each host shows live status: connected, connecting or failed.
-- **Sets itself up on the server.** On first connect afar copies itself to the host and runs there as a small
+- **Sets itself up on the server.** On first connect afar-cli copies itself to the host and runs there as a small
   agent, the way VS Code's Remote-SSH does. One SSH connection carries every pane. No ports opened on
   the remote, no root needed.
-- **Your SSH, unchanged.** afar runs your system `ssh`, so keys, `ssh-agent`, ProxyJump, hardware keys and
+- **Your SSH, unchanged.** afar-cli runs your system `ssh`, so keys, `ssh-agent`, ProxyJump, hardware keys and
   2FA work exactly as they do today. A host that wants a password still works: it opens as a plain `ssh` pane.
 - **Keyboard and mouse.** tmux-style `ctrl+b` prefix keys, and click to connect, switch tabs or focus a pane.
 - **Browse remote files.** A file tree for the current host. Open any file in your `$EDITOR`, on the server.
@@ -44,20 +44,20 @@ binary: no Electron, no daemon to set up, nothing to install on the server by ha
 ## Install
 
 ```bash
-cargo install --git https://github.com/kavin-vs/afar
+cargo install --git https://github.com/kavin-vs/afar-cli
 ```
 
-Or download a prebuilt binary from [Releases](https://github.com/kavin-vs/afar/releases).
+Or download a prebuilt binary from [Releases](https://github.com/kavin-vs/afar-cli/releases).
 
-On macOS, `just app` (from a clone) also installs `~/Applications/afar.app`, so afar shows up in Launchpad and
+On macOS, `just app` (from a clone) also installs `~/Applications/afar-cli.app`, so afar-cli shows up in Launchpad and
 Spotlight and opens in a Terminal window.
 
 ## Use
 
 ```bash
-afar              # pick a host from ~/.ssh/config in the sidebar
-afar web-1        # connect straight to a host (ssh config alias or user@host)
-afar --help
+afar-cli              # pick a host from ~/.ssh/config in the sidebar
+afar-cli web-1        # connect straight to a host (ssh config alias or user@host)
+afar-cli --help
 ```
 
 | Key | Action |
@@ -75,17 +75,17 @@ afar --help
 
 ### Servers on a different OS or CPU
 
-When the server matches your machine (say, Linux x86_64 to Linux x86_64), afar uploads itself. Otherwise it
-downloads the matching agent from this version's [release](https://github.com/kavin-vs/afar/releases), checks
-its SHA-256, caches it in `~/.afar/cache/`, and uploads that. Agents are static binaries, so they run on old
+When the server matches your machine (say, Linux x86_64 to Linux x86_64), afar-cli uploads itself. Otherwise it
+downloads the matching agent from this version's [release](https://github.com/kavin-vs/afar-cli/releases), checks
+its SHA-256, caches it in `~/.afar-cli/cache/`, and uploads that. Agents are static binaries, so they run on old
 distros too.
 
-Building from source, or no internet on your machine? Build the Linux agents yourself; afar prefers them:
+Building from source, or no internet on your machine? Build the Linux agents yourself; afar-cli prefers them:
 
 ```bash
 brew install just zig && cargo install --locked cargo-zigbuild
 rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-just agents   # → ~/.afar/agents/afar-linux-{x86_64,aarch64}
+just agents   # → ~/.afar-cli/agents/afar-cli-linux-{x86_64,aarch64}
 ```
 
 ## Contributing

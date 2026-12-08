@@ -9,17 +9,17 @@ Legend: `[ ]` open · `[x]` done.
 - [x] TUI skeleton: sidebar, tab bar, status bar, local shell pane (portable-pty + vt100)
 - [x] `~/.ssh/config` hosts with `Include`, type-to-filter sidebar
 - [x] Tabs and splits (`ctrl+b` prefix), mouse focus for hosts/tabs/panes
-- [x] `afar agent`: detect `uname`, upload over ssh stdin, content-hash versioning, JSON-lines protocol
+- [x] `afar-cli agent`: detect `uname`, upload over ssh stdin, content-hash versioning, JSON-lines protocol
 - [x] Fallback to plain `ssh` pane when the agent cannot run (password, unknown host key, no binary)
 - [x] Repo setup: CI (fmt/clippy/test on 3 OSes), release workflow, pre-push hook, AGENTS.md
 
 ## Next: first release (v0.1.0)
-- [x] Download agents for other platforms from this version's GitHub release, verify against `SHA256SUMS`, cache in `~/.afar/cache/v<version>/` (test: `remote::tests::verify_checks_the_named_line`)
+- [x] Download agents for other platforms from this version's GitHub release, verify against `SHA256SUMS`, cache in `~/.afar-cli/cache/v<version>/` (test: `remote::tests::verify_checks_the_named_line`)
 - [x] Merge Dependabot PR #1 (`actions/upload-artifact` 4 → 7) so the release workflow runs on current actions
-- [x] Tag `v0.1.0`: release has all 5 binaries + `SHA256SUMS`. Verified end to end from a Mac against a Docker Linux sshd with an empty `~/.afar`: agent downloaded, checksum matched, uploaded, started; file tree and ports work. This found "ControlPath too long" with long home folders (fixed in 0.1.1)
+- [x] Tag `v0.1.0`: release has all 5 binaries + `SHA256SUMS`. Verified end to end from a Mac against a Docker Linux sshd with an empty `~/.afar-cli`: agent downloaded, checksum matched, uploaded, started; file tree and ports work. This found "ControlPath too long" with long home folders (fixed in 0.1.1)
 - [ ] Tag `v0.1.1` (ControlPath fix) and check its release the same way
-- [ ] Publish to crates.io (claims the `afar` name; enables `cargo install afar`). `cargo publish --dry-run` passes; needs `cargo login` by the owner
-- [x] CLI flags: `afar --version`/`-V`, `afar --help`/`-h`, `afar <host>`; unknown `-x` exits 2 and is never passed to ssh (tests: `tests::cli`, `app::tests::open_host_from_cli`)
+- [ ] Publish to crates.io (claims the `afar-cli` name; enables `cargo install afar-cli`). `cargo publish --dry-run` passes; needs `cargo login` by the owner
+- [x] CLI flags: `afar-cli --version`/`-V`, `afar-cli --help`/`-h`, `afar-cli <host>`; unknown `-x` exits 2 and is never passed to ssh (tests: `tests::cli`, `app::tests::open_host_from_cli`)
 - [ ] Screenshot / GIF in README
 
 ## Phase 2.5: hardening what exists
@@ -32,7 +32,7 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Sidebar click on "local" / a host while a tab for it exists: focus that tab instead of opening a new one?
 - [x] Error hints in the status bar for agent fallbacks and plain-ssh exits (key rejected, password, host key, too many keys, unknown host, unreachable, refused) (tests: `remote::tests::error_hints`, `app::tests::ssh_failures_show_a_hint`)
 - [x] Split `app.rs` (949 lines) into `app/mod.rs` (state + actions), `app/input.rs` (keys + mouse), `app/tests.rs`
-- [ ] Integration test: spawn `afar agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
+- [ ] Integration test: spawn `afar-cli agent` as a child process (no ssh), send `open`/`input`/`close`, assert `hello`/`data`/`exit` (unix only)
 
 ## Phase 2.6: editor-style layout (requested by the owner, 2026-12-07)
 
@@ -56,7 +56,7 @@ Build it step by step, one PR per step, and review each one before starting the 
 - [x] Agent implements `ListDir` (test: `agent::tests::list_dir_sorts_dirs_first_and_resolves_path`)
 - [x] Sidebar "FILES" section for the focused host: expand/collapse with mouse and keys (`ctrl+b f`)
 - [x] `Enter` on a file opens `$EDITOR <path>` in a new remote tab; a clean editor exit closes the tab
-- [x] `just agents`: cross-build static Linux agents into `~/.afar/agents`
+- [x] `just agents`: cross-build static Linux agents into `~/.afar-cli/agents`
 - [~] Remember last opened directory per host: kept while connected; across restarts → with "Persist layout" (phase 5)
 - [ ] Refresh: re-list an open directory (`r` in the file tree) and after an editor tab closes
 - [ ] Hidden-files toggle (`.` in the file tree), like VS Code's `files.exclude`
@@ -73,7 +73,7 @@ Build it step by step, one PR per step, and review each one before starting the 
 - [ ] Forward to the address the port listens on, not always `localhost` (ports bound only to a LAN IP)
 
 ## Phase 5: polish and distribution
-- [ ] Config file `~/.config/afar/config.toml`: keybindings, prefix key, sidebar width, theme
+- [ ] Config file `~/.config/afar-cli/config.toml`: keybindings, prefix key, sidebar width, theme
 - [ ] `install.sh` (curl | sh) and Homebrew formula
 - [ ] Persist layout (tabs, splits, hosts) and restore on start
 - [ ] Detach/reattach: agent keeps shells alive across a dropped connection (needs a background agent per host; design first)
@@ -82,4 +82,4 @@ Build it step by step, one PR per step, and review each one before starting the 
 ## Repo / community
 - [ ] Turn on branch protection for `main`: require the CI `check` jobs and the `pr-title` job
 - [x] `CHANGELOG.md`
-- [ ] `SECURITY.md` + enable GitHub private vulnerability reporting (afar uploads and runs binaries on servers)
+- [ ] `SECURITY.md` + enable GitHub private vulnerability reporting (afar-cli uploads and runs binaries on servers)
