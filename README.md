@@ -71,7 +71,7 @@ afar-cli --help
 | `ctrl+b h` | focus hosts |
 | `ctrl+b f` | focus the file tree (↑↓ move, enter/→ expand or open in `$EDITOR`, ← collapse) |
 | `ctrl+b P` | focus ports (enter forwards / stops; ports that open after you connect forward automatically) |
-| enter / `r` on a lost pane | reconnect the host; its panes come back in place (afar also tries once by itself) |
+| enter / `r` on a lost pane | reconnect the host; its panes come back in place (afar-cli also tries once by itself) |
 | `ctrl+b q` | quit |
 
 ### Servers on a different OS or CPU
