@@ -92,6 +92,9 @@ impl App {
                 let Some(p) = self.focused_pane() else { return };
                 if p.exit_code.is_none() {
                     p.send_key(key);
+                } else if p.lost && matches!(key.code, KeyCode::Enter | KeyCode::Char('r')) {
+                    let host = p.host.clone().unwrap_or_default();
+                    self.reconnect(&host);
                 } else if key.code == KeyCode::Enter {
                     self.dock.remove(&self.current_host());
                     self.ensure_dock();
@@ -103,6 +106,9 @@ impl App {
                     self.on_view_key(key.code);
                 } else if p.exit_code.is_none() {
                     p.send_key(key);
+                } else if p.lost && matches!(key.code, KeyCode::Enter | KeyCode::Char('r')) {
+                    let host = p.host.clone().unwrap_or_default();
+                    self.reconnect(&host);
                 } else if key.code == KeyCode::Enter {
                     self.restart_focused();
                 }

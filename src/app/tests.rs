@@ -381,3 +381,83 @@ fn terminal_dock_follows_the_current_host() {
     prefixed(&mut app, KeyCode::Char('x'));
     assert_eq!((app.dock_open, app.focus, app.dock.len(), app.tabs.len()), (false, Focus::Panes, 1, 2));
 }
+
+/// Two panes on `web` (a shell and an editor), both attached to a fake connection.
+fn app_with_remote_panes() -> App {
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut app = App::new(vec!["web".into()], tx, Rect::new(0, 0, 100, 30));
+    app.fake_conn("web");
+    app.open_tab(Some("web".into()));
+    app.open_tab_with(Some("web".into()), Some("/etc/hosts".into()));
+    app.layout(app.area);
+    assert!(app.tabs.iter().all(|t| t.panes[0].is_remote()));
+    app
+}
+
+fn panes(app: &App) -> Vec<&Pane> {
+    app.tabs.iter().flat_map(|t| &t.panes).collect()
+}
+
+#[test]
+fn dropped_connection_reconnects_panes_in_place() {
+    let mut app = app_with_remote_panes();
+    let ids: Vec<usize> = panes(&app).iter().map(|p| p.id).collect();
+    app.handle(Event::Disconnected("web".into()));
+    // Auto attempt: panes wait for the new connection, keeping their screens.
+    assert!(panes(&app).iter().all(|p| p.is_pending() && !p.lost && p.exit_code.is_none()));
+    assert!(panes(&app)[0].screen_text().contains("[connection lost]"));
+    assert_eq!(app.status("web"), HostStatus::Connecting);
+
+    let (conn, buf) = Conn::fake();
+    app.on_connected("web".into(), Ok(conn));
+    let msgs = sent(&buf);
+    assert!(matches!(msgs[0], ToAgent::Open { id, .. } if id == ids[0]), "shell reopens under the same id: {msgs:?}");
+    assert!(matches!(&msgs[1], ToAgent::Edit { id, path, .. } if *id == ids[1] && path == "/etc/hosts"));
+    assert_eq!(msgs[2], ToAgent::WatchPorts);
+    assert!(panes(&app).iter().all(|p| p.is_remote() && p.exit_code.is_none()));
+    assert_eq!(app.status("web"), HostStatus::Connected);
+}
+
+#[test]
+fn quick_drop_waits_for_the_user_and_failed_reconnect_keeps_panes() {
+    let mut app = app_with_remote_panes();
+    app.connected_at.insert("web".into(), Instant::now()); // just connected
+    app.handle(Event::Disconnected("web".into()));
+    assert!(panes(&app).iter().all(|p| p.lost && p.exit_code == Some(255)), "no auto retry for a short-lived link");
+    assert_eq!(app.status("web"), HostStatus::Failed);
+
+    app.focus = Focus::Panes;
+    key(&mut app, KeyCode::Char('r'));
+    assert!(panes(&app).iter().all(|p| p.is_pending()), "r reconnects every lost pane of the host, not just one");
+
+    app.on_connected("web".into(), Err("ssh: connect to host web port 22: Operation timed out".into()));
+    assert!(panes(&app).iter().all(|p| p.lost && p.is_pending()), "no plain-ssh fallback after a drop");
+    assert!(app.error.as_deref().unwrap().contains("reconnect failed, host unreachable"), "{:?}", app.error);
+
+    // Meanwhile a fresh connection came up (e.g. a new tab): enter reattaches to it without connecting again.
+    let buf = app.fake_conn("web");
+    key(&mut app, KeyCode::Enter);
+    assert!(panes(&app).iter().all(|p| p.is_remote()));
+    let msgs = sent(&buf);
+    assert!(matches!(msgs[0], ToAgent::Open { .. }) && matches!(msgs[1], ToAgent::Edit { .. }), "{msgs:?}");
+    assert!(
+        msgs.iter().any(|m| matches!(m, ToAgent::ListDir { path, .. } if path.is_empty())),
+        "file tree reloads: {msgs:?}"
+    );
+    assert!(app.connecting.is_empty());
+}
+
+#[test]
+fn dropped_connection_reconnects_the_dock_shell_too() {
+    let mut app = app_with_remote_panes();
+    prefixed(&mut app, KeyCode::Char('t'));
+    app.layout(app.area);
+    let dock = app.dock_pane().unwrap().id;
+    app.handle(Event::Disconnected("web".into()));
+    assert!(app.dock_pane().unwrap().is_pending(), "the dock shell waits for the new connection as well");
+
+    let (conn, buf) = Conn::fake();
+    app.on_connected("web".into(), Ok(conn));
+    assert!(sent(&buf).iter().any(|m| matches!(m, ToAgent::Open { id, .. } if *id == dock)));
+    assert!(app.dock_pane().unwrap().is_remote());
+}

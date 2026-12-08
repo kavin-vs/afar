@@ -33,6 +33,8 @@ pub struct Pane {
     pub exit_code: Option<u32>,
     /// Some for a read-only file view (then `edit` is the file's path).
     pub view: Option<crate::files::View>,
+    /// Its agent connection dropped (or a reconnect failed): enter/`r` reconnects the host.
+    pub lost: bool,
     backend: Backend,
 }
 
@@ -90,6 +92,7 @@ impl Pane {
             parser,
             exit_code: None,
             view: None,
+            lost: false,
             backend: Backend::Local { master: pair.master, writer, child },
         })
     }
@@ -97,7 +100,16 @@ impl Pane {
     pub fn pending(id: usize, host: String, rows: u16, cols: u16) -> Self {
         let parser = new_parser(rows, cols);
         parser.lock().unwrap().process(format!("connecting to {host}…\r\n").as_bytes());
-        Self { id, host: Some(host), edit: None, parser, exit_code: None, view: None, backend: Backend::Pending }
+        Self {
+            id,
+            host: Some(host),
+            edit: None,
+            parser,
+            exit_code: None,
+            view: None,
+            lost: false,
+            backend: Backend::Pending,
+        }
     }
 
     /// A read-only view of `path` on `host`; its text arrives later through `View::set`.
@@ -109,8 +121,18 @@ impl Pane {
             parser: new_parser(rows, cols),
             exit_code: None,
             view: Some(crate::files::View::default()),
+            lost: false,
             backend: Backend::View,
         }
+    }
+
+    /// A lost pane waits for a new connection, keeping its screen; `attach` then opens a fresh shell
+    /// (or the editor again) under the same id.
+    pub fn reset_pending(&mut self) {
+        self.feed("\r\n[reconnecting…]\r\n".as_bytes());
+        self.backend = Backend::Pending;
+        self.exit_code = None;
+        self.lost = false;
     }
 
     pub fn is_pending(&self) -> bool {

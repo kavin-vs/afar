@@ -23,7 +23,8 @@ Legend: `[ ]` open · `[x]` done.
 - [ ] Screenshot / GIF in README
 
 ## Phase 2.5: hardening what exists
-- [ ] Reconnect: `r` on a disconnected host reconnects and reopens its panes (test: `App` handles `Disconnected` → `Connected`)
+- [x] Reconnect: lost panes reattach in place (same ids; editors reopen their file); one automatic attempt unless the link lived <10s; enter/`r` retries; a failed reconnect keeps the panes instead of falling back to plain ssh (tests: `app::tests::dropped_connection_reconnects_panes_in_place`, `quick_drop_waits_for_the_user_and_failed_reconnect_keeps_panes`)
+- [ ] Reconnect with backoff (several attempts over ~1 min) for laptops waking from sleep
 - [ ] Move `remote::send` off the UI thread (writer thread per connection) so a slow link never stalls typing
 - [ ] Scrollback view: mouse wheel / `ctrl+b [` scrolls the focused pane (vt100 already keeps 1000 lines)
 - [ ] Split tree instead of one direction per tab, so `%` then `"` nests (test: geometry of nested splits)
